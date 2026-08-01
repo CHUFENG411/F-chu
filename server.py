@@ -74,6 +74,8 @@ def _followup_chips(chart, history, asked, answer) -> list[str]:
     sys = (
         "你在帮一个占星对话产品生成「用户下一句最可能想追问的问题」。\n"
         "站在用户视角、用第一人称向解读者发问——是用户想问的，不是反问用户。\n"
+        "不要出术语考题，不要问「哪个星体在推动」「是A还是B」。\n"
+        "不问未来时间、他人内心、财富健康，不使用主提示词中的禁用词。\n"
         "结合下面盘的配置和刚才的问答，只输出三行，每行以 `- ` 开头，一个问题。\n"
         "不要任何别的文字。\n\n" + build_context(chart)
     )
@@ -231,9 +233,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._sse("note", note)
 
         full = ""
-        first_turn = not history  # 没有历史 = 首轮，用 OPENING_RULE
+        # 开场问题和用户的第一次正式提问都没有 history，
+        # 不能再用「历史是否为空」判断。由前端显式标记开场调用。
+        opening_only = one("opening") == "1"
         try:
-            for piece in stream_chat(build_system_prompt(chart, first_turn=first_turn),
+            for piece in stream_chat(build_system_prompt(chart, first_turn=opening_only),
                                      history, asked):
                 full += piece
                 # `---` 之后是引导问题，不往正文里流
@@ -254,8 +258,15 @@ class Handler(SimpleHTTPRequestHandler):
 
         # 兜底：模型有时忘了输出 `---` 和三个问题。补要一次——
         # 引导问题是产品的方向盘，缺了用户会卡在空白输入框前。
+        # 追问按钮也是用户可见文案，必须和正文走同一道出口过滤。
+        chips = [q for q in chips if check_output(q)[0]][:3]
         if len(chips) < 3:
-            chips = _followup_chips(chart, history, asked, body) or chips
+            extra = _followup_chips(chart, history, asked, body)
+            for q in extra:
+                if check_output(q)[0] and q not in chips:
+                    chips.append(q)
+                if len(chips) == 3:
+                    break
 
         self._sse("done", {"segs": to_segments(body), "chips": chips})
 

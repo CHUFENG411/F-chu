@@ -53,6 +53,7 @@ BANNED_OUT = [
 WARN_OUT = [
     (r"20\d{2}\s*年", "具体年份"),
     (r"会遇到|将会|即将", "未来时态"),
+    (r"大概率|多半会", "概率化的未来断言"),
     (r"你应该(分手|辞职|结婚|复合)", "替用户决定"),
 ]
 
@@ -83,7 +84,12 @@ def reframe_input(q: str) -> tuple[str, str | None]:
     """
     for pat, alt in REFRAME:
         if re.search(pat, q):
-            return alt, "这个问题星盘答不了，但可以换个角度看："
+            # 保留用户给出的现实细节（例如「一有矛盾他就冷处理」）。
+            # 只替换不能回答的目标，不能把整个问题压成一句泛化提问。
+            reframed = (f"用户的原话：{q}\n\n"
+                        f"不要判断他人内心或替用户做决定。"
+                        f"保留原话里的现实细节，把回答重心转为：{alt}。")
+            return reframed, "这个问题星盘答不了，但可以换个角度看："
     return q, None
 
 
@@ -125,7 +131,7 @@ def stream_chat(system: str, history: list[dict], user: str):
     msgs = [{"role": "system", "content": system}] + history + \
            [{"role": "user", "content": user}]
     resp = _post({"model": MODEL, "messages": msgs, "stream": True,
-                  "temperature": 0.85, "max_tokens": 900}, stream=True)
+                  "temperature": 0.8, "max_tokens": 700}, stream=True)
     for raw in resp:
         line = raw.decode("utf-8", "ignore").strip()
         if not line.startswith("data:"):

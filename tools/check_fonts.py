@@ -87,7 +87,13 @@ def check_mixing(svg: str) -> list[str]:
         attrs, txt = m.group(1), m.group(2)
         if not txt.strip():
             continue
-        sym_font = "Apple Symbols" in attrs or "Symbols2" in attrs
+        # 浏览器路径使用内嵌的 XingtuSym；PNG 路径在 macOS/Linux
+        # 分别使用 Apple Symbols / DejaVu Sans。只识别 Symbols2 会把
+        # 实际已正确指定符号字体的节点全部误报为中文字体。
+        sym_font = any(name in attrs for name in (
+            "XingtuSym", "Apple Symbols", "Segoe UI Symbol",
+            "Noto Sans Symbols", "DejaVu Sans",
+        ))
         if sym_font and CJK.search(txt):
             problems.append(f"符号字体里写了中文 → 会变豆腐：{txt[:20]!r}")
         if not sym_font and any(ch in ASTRO for ch in txt):

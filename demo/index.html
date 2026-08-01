@@ -823,7 +823,7 @@ async function fetchOpeningChips(){
   try {
     let node = null, acc = '', chips = null;
     await API.streamChat(
-      { ...lastQuery, msg: '开始吧。', history: '[]' },
+      { ...lastQuery, msg: '开始吧。', history: '[]', opening: '1' },
       ({ t, v }) => {
         if (t === 'done' && v.chips?.length) chips = v.chips;
       });
