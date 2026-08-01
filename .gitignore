@@ -3,5 +3,3 @@ node_modules/
 out/
 __pycache__/
 .env
-.DS_Store
-.claude/settings.local.json
