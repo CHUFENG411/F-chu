@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 
 API_BASE = "https://api.deepseek.com"
-MODEL = "deepseek-chat"
+MODEL = "deepseek-v4-pro"
 
 
 def _load_key() -> str:
@@ -131,7 +131,8 @@ def stream_chat(system: str, history: list[dict], user: str):
     msgs = [{"role": "system", "content": system}] + history + \
            [{"role": "user", "content": user}]
     resp = _post({"model": MODEL, "messages": msgs, "stream": True,
-                  "temperature": 0.8, "max_tokens": 700}, stream=True)
+                  "thinking": {"type": "enabled"},
+                  "reasoning_effort": "max", "max_tokens": 4096}, stream=True)
     for raw in resp:
         line = raw.decode("utf-8", "ignore").strip()
         if not line.startswith("data:"):
