@@ -175,8 +175,17 @@ def make_chart(date: str, time: str, city: str, theme_key: str = "deep_space",
 
 
 class Handler(SimpleHTTPRequestHandler):
+    _VENDOR_FILES = {
+        "/vendor/gsap.min.js": ROOT / "node_modules/gsap/dist/gsap.min.js",
+        "/vendor/DrawSVGPlugin.min.js": ROOT / "node_modules/gsap/dist/DrawSVGPlugin.min.js",
+    }
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(ROOT), **kw)
+
+    def translate_path(self, path: str) -> str:
+        vendor_file = self._VENDOR_FILES.get(urlparse(path).path)
+        return str(vendor_file) if vendor_file else super().translate_path(path)
 
     def _json(self, obj: dict, code: int = 200) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
