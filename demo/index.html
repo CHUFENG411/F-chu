@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>星圖 · 为你出生的那一分钟计算</title>
+<style>
+  :root{ color-scheme:dark; --gold:#C9A961; --dim:#7B8098; }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{ background:#07080C; color:#E8E8EC; min-height:100vh; padding:40px 24px;
+        font-family:'PingFang SC','Hiragino Sans GB',system-ui,sans-serif;
+        display:flex; justify-content:center; align-items:center; }
+
+  /* ---------- 手机外框 ---------- */
+  .phone{ width:375px; height:812px; border-radius:44px; background:#0B0E1A; position:relative;
+          overflow:hidden; box-shadow:0 0 0 11px #16181F, 0 0 0 13px #2A2D38, 0 32px 80px rgba(0,0,0,.75);
+          flex:0 0 auto; }
+  .notch{ position:absolute; top:0; left:50%; transform:translateX(-50%); width:150px; height:29px;
+          background:#16181F; border-radius:0 0 18px 18px; z-index:60; }
+  .screen{ position:absolute; inset:0; display:none; flex-direction:column; padding:64px 26px 30px; }
+  .screen.on{ display:flex; }
+
+  /* 衬线体：质感从「App 界面」切到「印刷品」最关键的一个开关 */
+  .serif{ font-family:'Songti SC','STSong','Noto Serif CJK SC',serif; }
+
+  /* ---------- 封面 ----------
+     持续匀速旋转是 loading spinner 的语言，廉价。
+     器物的语言是「入场一次，之后近乎静止」——运动量全部压到阈下。 */
+  #s0{ justify-content:center; align-items:center; text-align:center; }
+  .cover{ display:flex; flex-direction:column; align-items:center; width:100%; }
+  #coverRing{ width:212px; height:212px; margin-bottom:34px; overflow:visible; }
+  /* 三层不同周期的运动叠在一起 = 「盘在转、命运在流动」。
+     单一匀速旋转是 spinner；多层异速才有天体的感觉。 */
+  #cvStars{ transform-origin:120px 120px; animation:cvDrift 300s linear infinite; }
+  @keyframes cvDrift{ to{ transform:rotate(360deg); } }
+  /* 分度盘反向转，周期与星野互质，两层永不同步 */
+  #cvBezel{ transform-origin:120px 120px; animation:cvDriftR 420s linear infinite; }
+  @keyframes cvDriftR{ to{ transform:rotate(-360deg); } }
+  /* 内核呼吸：8 秒一次的明暗起伏，是整块画面的「心跳」 */
+  #cvCoreLight{ animation:cvBreath 8s ease-in-out infinite; transform-origin:120px 120px; }
+  @keyframes cvBreath{
+    0%,100%{ opacity:.55; transform:scale(1); }
+    50%    { opacity:1;   transform:scale(1.05); }
+  }
+  /* 流星由 JS 随机生成，不用 CSS 循环——循环就有周期感，就不是「偶遇」了 */
+  .cbrand{ font-size:40px; font-weight:400; letter-spacing:20px; margin:0 0 18px 20px;
+           color:#E8D5A3; }
+  .ctag{ font-size:12.5px; color:#7B8098; letter-spacing:3px; margin-bottom:52px; }
+  #s0 .cta{ margin-top:0; width:76%; }
+  .chint{ font-size:10.5px; color:#4E5570; line-height:1.95; margin-top:20px;
+          letter-spacing:.5px; }
+
+  /* ---------- 一屏一问 ----------
+     三个输入框摆在一屏是数据录入；一屏一问是「被提问」。
+     慢不是缺点——慢本身就是仪式感的来源。                        */
+  .ask{ position:absolute; inset:0; padding:150px 34px 40px; display:none;
+        flex-direction:column; }
+  .ask.on{ display:flex; }
+  .step{ font-size:11px; color:#4E5570; letter-spacing:3px; margin-bottom:22px; }
+  .ask h2{ font-size:27px; font-weight:400; letter-spacing:2px; margin-bottom:12px;
+           line-height:1.45; }
+  .ask .hint{ font-size:12px; color:var(--dim); line-height:1.8; margin-bottom:40px; }
+  /* ---------- 滚轮选择器 ----------
+     手输「1990-06-15」十个人有三个填错格式，是转化杀手。
+     小程序原生有 picker，H5 这边用 scroll-snap 自己实现，行为一致。 */
+  .wheels{ display:flex; gap:2px; height:210px; position:relative;
+           margin:6px 0 4px; }
+  /* 中央高亮带：滚轮的「读数窗口」 */
+  .wheels::before{ content:''; position:absolute; left:0; right:0; top:84px; height:42px;
+                   border-top:1px solid #2E3552; border-bottom:1px solid #2E3552;
+                   pointer-events:none; z-index:2; }
+  /* scroll-padding-top 必须等于 .pad 的高度。
+     否则 scroll-snap 的吸附点会把这 84px 占位算进去，
+     索引读数整体偏移两格——表现为「二月有 31 天」。 */
+  .wheel{ flex:1; overflow-y:scroll; scroll-snap-type:y mandatory; scrollbar-width:none;
+          scroll-padding-top:84px; -webkit-overflow-scrolling:touch; }
+  .wheel::-webkit-scrollbar{ display:none; }
+  .wheel .pad{ height:84px; }
+  .wi{ height:42px; line-height:42px; text-align:center; scroll-snap-align:start;
+       font-size:19px; color:#555C7A; transition:color .18s, opacity .18s; }
+  .wi.sel{ color:#F0E4C8; font-size:22px; }
+  .unit{ font-size:11px; color:#4E5570; text-align:center; letter-spacing:2px;
+         margin-bottom:2px; }
+  .wcols{ display:flex; gap:2px; }
+  .wcols > div{ flex:1; }
+  .next{ margin-top:auto; background:none; border:1px solid #3A4160; color:#C9A961;
+         border-radius:999px; padding:15px; font-size:15px; font-family:inherit;
+         cursor:pointer; letter-spacing:4px; }
+  .next:hover{ border-color:var(--gold); background:rgba(201,169,97,.07); }
+  .skip{ background:none; border:none; color:#4E5570; font-size:12px; margin-top:16px;
+         cursor:pointer; font-family:inherit; letter-spacing:1px; }
+  .skip:hover{ color:var(--dim); }
+
+  /* ---------- 通用 ---------- */
+  h1{ font-size:23px; font-weight:600; letter-spacing:1px; margin-bottom:9px; }
+  .sub{ font-size:12.5px; color:var(--dim); line-height:1.7; margin-bottom:32px; }
+  label{ display:block; font-size:11.5px; color:var(--dim); margin:0 0 7px 2px; letter-spacing:.5px; }
+  .field{ margin-bottom:17px; }
+  input{ width:100%; background:#151929; border:1px solid #262B42; border-radius:11px;
+         padding:13px 15px; color:#E8E8EC; font-size:15px; font-family:inherit; outline:none; }
+  input:focus{ border-color:var(--gold); }
+  .row{ display:flex; gap:11px; } .row .field{ flex:1; }
+  .cta{ margin-top:auto; background:linear-gradient(135deg,#D4B26A,#B08D46); color:#0B0E1A;
+        border:none; border-radius:13px; padding:16px; font-size:16px; font-weight:600;
+        font-family:inherit; cursor:pointer; letter-spacing:1px;
+        position:relative; overflow:hidden; }
+  .cta:active{ transform:scale(.985); }
+
+  /* 金属按钮的光影：一道窄高光每 8 秒掠过一次，其余时间完全静止。
+     按钮是金属，光从表面掠过——不是按钮自己发光闪烁。
+     强调靠稀缺（8 秒一次），不靠频率；这是「克制」的具体写法。 */
+  .cta::after, .paybtn::after{
+    content:''; position:absolute; top:-30%; bottom:-30%; width:26%; left:-45%;
+    transform:skewX(-20deg);
+    background:linear-gradient(90deg, rgba(255,251,235,0) 0%,
+               rgba(255,251,235,.42) 50%, rgba(255,251,235,0) 100%);
+    animation:sheen 8s ease-in-out infinite; pointer-events:none; }
+  @keyframes sheen{
+    0%   { left:-45%; }
+    16%  { left:118%; }
+    100% { left:118%; }
+  }
+  .price{ text-align:center; font-size:11.5px; color:var(--dim); margin-top:13px; }
+  .price b{ color:var(--gold); font-size:15px; }
+
+  /* ---------- 计算中 ---------- */
+  #s2{ justify-content:center; align-items:center; text-align:center; padding:0 26px; }
+  #orrery{ width:290px; height:290px; margin-bottom:26px; overflow:visible; }
+  #calcTxt{ font-size:13.5px; color:var(--dim); letter-spacing:1px; min-height:19px; }
+  /* 分段进度：四格对应四个计算阶段。
+     一条匀速滑动的线不表达任何信息；分段才让用户知道「进行到哪一步了」。 */
+  .bar{ display:flex; gap:5px; margin-top:22px; }
+  .seg{ width:30px; height:2px; background:#1C2138; border-radius:2px;
+        position:relative; overflow:hidden; }
+  .seg i{ position:absolute; inset:0; background:var(--gold);
+          transform:scaleX(0); transform-origin:left; border-radius:2px; }
+  /* 当前正在算的那一格来回流光，已完成的格子保持常亮 */
+  .seg.now::after{ content:''; position:absolute; inset:0;
+    background:linear-gradient(90deg,transparent,rgba(255,251,235,.85),transparent);
+    animation:segFlow 1.1s ease-in-out infinite; }
+  @keyframes segFlow{ from{ transform:translateX(-100%);} to{ transform:translateX(100%);} }
+
+  /* ---------- 结果 ---------- */
+  /* 顶部留安全区：真机这一带是状态栏＋胶囊按钮，贴边放内容会被挡。
+     之前题名牌就是渲染在这里被刘海吃掉的。 */
+  #s3{ padding:52px 0 0; overflow-y:auto; scrollbar-width:none; }
+  #s3::-webkit-scrollbar{ display:none; }
+  #chartWrap svg{ display:block; width:100%; height:auto; }
+  .reading{ padding:4px 26px 44px; }
+  .rd{ border-top:1px solid #1C2138; padding:19px 0 4px; }
+  .rd h3{ font-size:14px; color:var(--gold); font-weight:600; margin-bottom:9px; letter-spacing:.5px; }
+  .rd h3 span{ color:var(--dim); font-weight:400; font-size:11.5px; margin-left:7px; letter-spacing:0; }
+  .rd p{ font-size:13.5px; line-height:1.92; color:#B9BECF; }
+
+  /* ---------- 付费墙（C 方案：图+首段免费） ---------- */
+  .pw{ border:1px solid #2E3552; border-radius:16px; margin-top:24px;
+       padding:24px 20px 22px; background:linear-gradient(180deg,rgba(201,169,97,.05),rgba(201,169,97,.015)); }
+  .pw h4{ font-size:15px; color:#E8D5A3; font-weight:600; letter-spacing:1px;
+          margin-bottom:16px; text-align:center; }
+  .pwi{ padding:11px 2px; border-top:1px solid #22273E; }
+  .pwi .h{ font-size:13px; color:#B9BECF; letter-spacing:.5px; }
+  .pwi .h span{ color:var(--dim); font-size:11px; margin-left:7px; }
+  .pwi .h::before{ content:'✧'; color:var(--gold); margin-right:8px; opacity:.8; }
+  /* 骨架条：只示意有内容，不放真文案——真锁在服务端，正文根本没下发 */
+  .sk{ height:8px; border-radius:4px; margin:9px 0 2px 21px;
+       background:linear-gradient(90deg,#232942 30%,#2B3252 50%,#232942 70%);
+       background-size:200% 100%; animation:shimmer 2.2s infinite linear; }
+  .sk.s2{ width:72%; }
+  @keyframes shimmer{ from{ background-position:200% 0 } to{ background-position:-200% 0 } }
+  .paybtn{ display:block; width:100%; margin-top:18px; border:none; border-radius:13px;
+           padding:15px; font-size:15px; font-weight:600; letter-spacing:2px;
+           font-family:inherit; cursor:pointer; color:#0B0E1A;
+           background:linear-gradient(135deg,#E2C27D,#B08D46);
+           position:relative; overflow:hidden;
+           transition:transform .12s, filter .2s; }
+  .paybtn:active{ transform:scale(.98); }
+  .paybtn[disabled]{ filter:grayscale(.4) brightness(.8); cursor:default; }
+  .paysub{ text-align:center; font-size:10.5px; color:#5A6188; margin-top:11px;
+           line-height:1.8; letter-spacing:.5px; }
+
+  /* 三档节奏。a=三大(主体) b=元素/相位(补充) c=格局(彩蛋) */
+  .rd.t-b{ padding-top:17px; }
+  .rd.t-b h3{ color:#8E9AC4; font-size:13px; }
+  .rd.t-b p{ color:#9AA2BC; font-size:13px; }
+  /* 格局是「你这张盘很特别」，只有一半的人有，值得单独框起来 */
+  .rd.t-c{ border:1px solid #2A2F4A; border-radius:14px; padding:20px 18px 8px;
+           margin-top:22px; background:rgba(201,169,97,.035); }
+  .rd.t-c h3{ color:var(--gold); }
+  .rd.t-c h3::before{ content:'✦'; margin-right:7px; opacity:.75; }
+  /* 格局的标题较长，副标题挤在同一行会断得难看，让它单独占一行 */
+  .rd.t-c h3 span{ display:block; margin:6px 0 0; }
+
+  /* ---------- 留存物 ---------- */
+  .keep{ text-align:center; padding:44px 0 20px; margin-top:12px;
+         border-top:1px solid #1C2138; }
+  .seal{ width:52px; height:52px; margin:0 auto 20px; border:1px solid var(--gold);
+         color:var(--gold); font-size:15px; line-height:1.25; letter-spacing:1px;
+         display:flex; align-items:center; justify-content:center; opacity:.85; }
+  .kept{ font-size:11.5px; color:#5A6188; line-height:1.9; margin-bottom:26px;
+         letter-spacing:.5px; }
+  .keep button{ display:block; width:100%; font-family:inherit; cursor:pointer;
+                border-radius:12px; padding:14px; font-size:14px; letter-spacing:3px; }
+  .save{ background:linear-gradient(135deg,#D4B26A,#B08D46); border:none; color:#0B0E1A;
+         font-weight:600; margin-bottom:11px; }
+  .share{ background:none; border:1px solid #2A3048; color:#A8AEC8; }
+  .share:hover{ border-color:var(--gold); color:#E8D5A3; }
+
+  /* 结果页 → 对话的入口 */
+  .toChat{ margin-top:26px; padding-top:24px; border-top:1px solid #1C2138;
+           text-align:center; }
+  .tcHint{ font-size:12px; color:#6C7396; line-height:1.8; margin-bottom:16px; }
+  .tcBtn{ width:100%; background:none; border:1px solid #3A4160; color:#E8D5A3;
+          border-radius:12px; padding:14px; font-size:14px; letter-spacing:2px;
+          font-family:inherit; cursor:pointer; transition:border-color .2s, background .2s; }
+  .tcBtn:hover{ border-color:var(--gold); background:rgba(201,169,97,.07); }
+
+  /* ---------- 对话 ----------
+     刻意不做成 IM 气泡。气泡是聊天软件的语言，会把解读拉低成闲聊。
+     这里用「对话录」的语言：解读者的话是正文（大、衬线标点、行距舒展），
+     用户的话是旁注（小、靠右、灰）。读的感觉 > 聊的感觉。         */
+  #s4{ padding:0; }
+  /* 左侧留出返回键的位置（33px + 边距），否则标题会被压住 */
+  .chartBar{ flex:0 0 auto; padding:52px 22px 12px 66px; cursor:pointer;
+             border-bottom:1px solid #171B2C; background:#0B0E1A; z-index:5; }
+  .cbMain{ display:flex; align-items:baseline; justify-content:space-between; }
+  .cbTitle{ font-size:15px; color:#E8D5A3; letter-spacing:2px; }
+  .cbToggle{ font-size:11px; color:#4E5570; letter-spacing:1px; }
+  .cbDetail{ max-height:0; overflow:hidden; font-size:11.5px; color:#6C7396;
+             line-height:1.95; transition:max-height .35s ease, margin .35s ease; }
+  .chartBar.open .cbDetail{ max-height:220px; margin-top:12px; }
+  .cbDetail b{ color:#9AA2BC; font-weight:400; }
+
+  /* 对话从顶部开始堆，不居中——一开始只有一条消息时中间会空一大片 */
+  .convo{ flex:1 1 auto; overflow-y:auto; scrollbar-width:none;
+          padding:24px 24px 8px; display:flex; flex-direction:column;
+          justify-content:flex-start; }
+  .convo::-webkit-scrollbar{ display:none; }
+
+  /* 用户：旁注 */
+  .msgU{ font-size:12.5px; color:#7B8098; line-height:1.75; text-align:right;
+         margin:22px 0 18px auto; max-width:80%; letter-spacing:.3px; }
+  .msgU::before{ content:'—— '; color:#3A4160; }
+
+  /* 解读者：正文 */
+  .msgA{ font-size:14px; color:#C6CBDC; line-height:2.0; margin-bottom:6px;
+         letter-spacing:.2px; }
+  .msgA em{ font-style:normal; color:#E8D5A3; }   /* 盘上配置的引用 */
+
+  /* 思考中：三点呼吸，不用转圈 */
+  .thinking{ display:flex; gap:5px; padding:6px 0 10px; }
+  .thinking i{ width:4px; height:4px; border-radius:50%; background:#4E5570;
+               animation:think 1.4s ease-in-out infinite; }
+  .thinking i:nth-child(2){ animation-delay:.18s; }
+  .thinking i:nth-child(3){ animation-delay:.36s; }
+  @keyframes think{ 0%,60%,100%{ opacity:.25; } 30%{ opacity:1; } }
+
+  /* 引导问题：产品的方向盘，也是把对话推离预测的安全阀 */
+  .askBar{ flex:0 0 auto; padding:0 20px 26px; background:#0B0E1A; }
+  .chips{ display:flex; flex-direction:column; gap:7px; margin-bottom:14px; }
+  .chip{ text-align:left; background:none; border:1px solid #232941; color:#98A0BE;
+         border-radius:11px; padding:11px 14px; font-size:12.5px; font-family:inherit;
+         cursor:pointer; line-height:1.5; transition:border-color .2s, color .2s; }
+  .chip:hover{ border-color:#C9A961; color:#E8D5A3; }
+  .chip::before{ content:'· '; color:#C9A961; }
+
+  .inputRow{ display:flex; gap:9px; align-items:center; }
+  #chatIn{ flex:1; background:#12162A; border:1px solid #232941; border-radius:999px;
+           padding:12px 17px; color:#E8E8EC; font-size:13.5px; font-family:inherit; outline:none; }
+  #chatIn:focus{ border-color:#3A4160; }
+  #chatSend{ width:40px; height:40px; flex:0 0 auto; border:none; border-radius:50%;
+             background:linear-gradient(135deg,#D4B26A,#B08D46); color:#0B0E1A;
+             font-size:17px; cursor:pointer; font-family:inherit; }
+  #chatSend:disabled{ filter:grayscale(.5) brightness(.7); cursor:default; }
+
+  /* ---------- 分享覆盖层 ---------- */
+  #shareOv{ position:absolute; inset:0; z-index:80; display:none;
+            background:rgba(4,5,9,.9); backdrop-filter:blur(6px);
+            padding:52px 24px 30px; flex-direction:column; }
+  #shareOv.on{ display:flex; }
+  .shWrap{ margin:auto 0; display:flex; flex-direction:column; align-items:center; width:100%; }
+  .shTitle{ font-size:19px; color:#E8D5A3; letter-spacing:3px; margin-bottom:20px; }
+  #shareStage{ width:80%; min-height:200px; display:flex; align-items:center; justify-content:center; }
+  #shareStage img, #shareStage svg{ width:100%; height:auto; border-radius:12px;
+                   box-shadow:0 18px 50px rgba(0,0,0,.6); display:block; }
+  .shLoad{ font-size:13px; color:var(--dim); letter-spacing:1px; }
+  .shTip{ font-size:11.5px; color:#7B8098; letter-spacing:.5px; margin:20px 0 26px;
+          text-align:center; line-height:1.7; }
+  .shClose{ background:linear-gradient(135deg,#D4B26A,#B08D46); border:none; color:#0B0E1A;
+            border-radius:12px; padding:13px 44px; font-size:14px; font-weight:600;
+            letter-spacing:3px; font-family:inherit; cursor:pointer; }
+  .back{ position:absolute; top:44px; left:20px; z-index:70; background:rgba(11,14,26,.72);
+         backdrop-filter:blur(8px); border:1px solid #262B42; color:#A8AEC8; width:33px; height:33px;
+         border-radius:50%; font-size:16px; cursor:pointer; line-height:1; display:none; }
+  .back.on{ display:block; }
+  .back:hover{ border-color:var(--gold); color:#E8D5A3; }
+
+  /* ---------- 右侧说明 ---------- */
+  aside{ max-width:430px; padding-top:14px; }
+  aside h2{ font-size:19px; margin-bottom:14px; letter-spacing:.5px; }
+  aside > p{ font-size:13px; color:var(--dim); line-height:1.85; margin-bottom:26px; }
+  .ctl{ display:flex; gap:9px; flex-wrap:wrap; margin-bottom:30px; }
+  .ctl button{ background:none; border:1px solid #2A3048; color:#A8AEC8; padding:8px 15px;
+               border-radius:999px; font-size:12.5px; cursor:pointer; font-family:inherit; }
+  .ctl button:hover{ border-color:var(--gold); color:#E8D5A3; }
+  .ctl button.act{ background:var(--gold); border-color:var(--gold); color:#0B0E1A; }
+  .note{ border-left:2px solid #2A3048; padding:2px 0 2px 15px; margin-bottom:19px; }
+  .note h4{ font-size:12.5px; color:#D8DCE8; margin-bottom:6px; font-weight:600; }
+  .note p{ font-size:12.5px; color:var(--dim); line-height:1.82; }
+  .note.warn{ border-left-color:#C4644F; }
+  .note.warn h4{ color:#E08B76; }
+</style>
+</head>
+<body>
+
+<div class="phone">
+  <div class="notch"></div>
+  <!-- 返回键挂在手机层而不是 #s3 里：#s3 是滚动容器，
+       绝对定位元素会跟着内容一起滚走，之前它滚到了 top:-132 完全够不着 -->
+  <button class="back" id="backBtn" onclick="reset()">‹</button>
+
+  <!-- 0. 封面：仪式的「门槛」环。推开门之前先看见牌匾 -->
+  <section class="screen on" id="s0">
+    <div class="cover">
+      <svg id="coverRing" viewBox="0 0 240 240">
+        <defs>
+          <!-- 内圈微光。给环一点纵深，但不能盖住刻度——
+               之前用整块 vignette 罩在最上层，把整个环压灰了 -->
+          <radialGradient id="cvCore">
+            <stop offset="0%"  stop-color="#1A2140" stop-opacity=".55"/>
+            <stop offset="100%" stop-color="#0B0E1A" stop-opacity="0"/>
+          </radialGradient>
+          <!-- 星辉：星星必须自带光晕才「亮」，纯实心点在深底上等于没有 -->
+          <radialGradient id="cvGlow">
+            <stop offset="0%"   stop-color="#EAF0FF" stop-opacity=".9"/>
+            <stop offset="35%"  stop-color="#AFC0EE" stop-opacity=".35"/>
+            <stop offset="100%" stop-color="#AFC0EE" stop-opacity="0"/>
+          </radialGradient>
+          <!-- 流星拖尾：头亮尾淡。掠光是金属表面的现象，盘面是夜空，用错了语言 -->
+          <linearGradient id="cvMeteor" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%"   stop-color="#EAF0FF" stop-opacity="0"/>
+            <stop offset="70%"  stop-color="#DCE6FF" stop-opacity=".55"/>
+            <stop offset="100%" stop-color="#FFFFFF" stop-opacity=".95"/>
+          </linearGradient>
+          <clipPath id="cvClip"><circle cx="120" cy="120" r="99"/></clipPath>
+        </defs>
+        <circle id="cvCoreLight" cx="120" cy="120" r="96" fill="url(#cvCore)"/>
+        <!-- 流星在盘内随机划过，由 JS 逐次生成，不循环播放 -->
+        <g id="cvMeteors" clip-path="url(#cvClip)"></g>
+        <!-- 星野在最底层，缓慢漂移 -->
+        <g id="cvStars"></g>
+        <!-- 刻度环：刻度朝内，像仪器的分度盘，不是钟面 -->
+        <g id="cvBezel">
+          <circle class="cvRing" cx="120" cy="120" r="99" fill="none"
+                  stroke="#C9A961" stroke-width=".9" opacity=".62"/>
+          <g id="cvTicks"></g>
+        </g>
+        <circle class="cvRing" cx="120" cy="120" r="82" fill="none"
+                stroke="#3A4060" stroke-width=".7" opacity=".45"/>
+      </svg>
+      <h1 class="serif cbrand">星 圖</h1>
+      <p class="ctag">为你出生的那一分钟计算</p>
+      <button class="cta" onclick="start()">起 一 张 星 盘</button>
+      <p class="chint">真实天文历法 · 一个人只有一张<br>起过的盘，输入同样的出生信息即可找回</p>
+    </div>
+  </section>
+
+  <!-- 1. 一屏一问 -->
+  <section class="screen" id="s1">
+    <div class="ask on" data-q="0">
+      <div class="step">壹 · 叁</div>
+      <h2 class="serif">你出生在<br>哪一天</h2>
+      <p class="hint">这一天的天体位置，此后再未重复出现过。</p>
+      <div class="wcols"><div class="unit">年</div><div class="unit">月</div><div class="unit">日</div></div>
+      <div class="wheels" id="wDate"></div>
+      <button class="next" onclick="ask(1)">继 续</button>
+    </div>
+
+    <div class="ask" data-q="1">
+      <div class="step">贰 · 叁</div>
+      <h2 class="serif">那天的<br>几点几分</h2>
+      <p class="hint">上升星座每约两小时换一个。差四分钟，盘就会偏近一度——
+                      这一项比出生城市重要十倍。</p>
+      <div class="wcols"><div class="unit">时</div><div class="unit">分</div></div>
+      <div class="wheels" id="wTime"></div>
+      <button class="next" onclick="ask(2)">继 续</button>
+      <button class="skip" onclick="skipTime()">我不知道确切时间</button>
+    </div>
+
+    <div class="ask" data-q="2">
+      <div class="step">叁 · 叁</div>
+      <h2 class="serif">在哪一座<br>城市</h2>
+      <p class="hint">用来确定当地的地平线方位。</p>
+      <div class="wcols"><div class="unit">省份</div><div class="unit">城市</div></div>
+      <div class="wheels" id="wCity"></div>
+      <button class="next" onclick="go()">起 盘</button>
+    </div>
+  </section>
+
+  <!-- 2. 计算中 -->
+  <section class="screen" id="s2">
+    <svg id="orrery" viewBox="0 0 300 300">
+      <defs>
+        <radialGradient id="sunG">
+          <stop offset="0%"   stop-color="#FFF3D4"/>
+          <stop offset="45%"  stop-color="#D4B26A"/>
+          <stop offset="100%" stop-color="#8A6D2E" stop-opacity="0"/>
+        </radialGradient>
+        <filter id="soft" x="-70%" y="-70%" width="240%" height="240%">
+          <feGaussianBlur stdDeviation="2.2"/>
+        </filter>
+      </defs>
+      <g id="stars"></g>
+      <g id="shooting"></g>
+      <g id="orbits"></g>
+      <g id="bodies"></g>
+      <circle id="sunHalo" cx="150" cy="150" r="26" fill="url(#sunG)" opacity=".55"/>
+      <circle id="sun" cx="150" cy="150" r="5.5" fill="#FFF0CE"/>
+    </svg>
+    <p id="calcTxt">正在定位出生时刻的天体</p>
+    <div class="bar" id="bar">
+      <div class="seg"><i></i></div><div class="seg"><i></i></div>
+      <div class="seg"><i></i></div><div class="seg"><i></i></div>
+    </div>
+  </section>
+
+  <!-- 3. 结果 -->
+  <section class="screen" id="s3">
+    <div id="chartWrap"></div>
+    <div class="reading" id="reading"></div>
+  </section>
+
+  <!-- 4. 对话：基于星盘的自我觉察，不是占卜 -->
+  <section class="screen" id="s4">
+    <!-- 盘摘要常驻。它是这段对话「凭什么可信」的唯一凭据，
+         滚出视野对话就退化成普通聊天机器人 -->
+    <div class="chartBar" id="chartBar" onclick="toggleChartBar()">
+      <div class="cbMain">
+        <span class="cbTitle serif" id="cbTitle">—</span>
+        <span class="cbToggle" id="cbToggle">展开</span>
+      </div>
+      <div class="cbDetail" id="cbDetail"></div>
+    </div>
+
+    <div class="convo" id="convo"></div>
+
+    <div class="askBar" id="askBar">
+      <div class="chips" id="chips"></div>
+      <div class="inputRow">
+        <input id="chatIn" placeholder="说一件具体的事…" autocomplete="off">
+        <button id="chatSend" onclick="sendMsg()">→</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 分享覆盖层：展示带二维码的分享图 -->
+  <div id="shareOv">
+    <div class="shWrap">
+      <p class="shTitle serif" id="shareTitle">分享你的星图</p>
+      <div id="shareStage"></div>
+      <p class="shTip" id="shareTip">长按图片保存或转发 · 扫码的人能起自己的一张</p>
+      <button class="shClose" onclick="closeShare()">完 成</button>
+    </div>
+  </div>
+</div>
+
+<script src="/web/api.js"></script>
+<script src="/vendor/gsap.min.js"></script>
+<script src="/vendor/DrawSVGPlugin.min.js"></script>
+<script>
+gsap.registerPlugin(DrawSVGPlugin);
+
+let tl = null, speed = 1;
+const $ = s => document.querySelector(s);
+const show = id => {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  // 返回键在结果页和对话页出现。计算中途退出会留下半张盘，没有意义
+  $('#backBtn').classList.toggle('on', id === 's3' || id === 's4');
+};
+
+const STEPS = ['正在定位出生时刻的天体', '计算宫位与上升点', '解析行星相位', '生成你的星盘'];
+
+// 解读文案来自 content/copy.toml（预写模板库 + 人工预审，非 AI 实时生成）。
+// 拿到的就是生产环境 API 会返回的结构；未付费时锁住段落只有标题没有正文。
+let DATA = null;
+let lastQuery = null;
+
+/* 付费解锁。生产环境这里是 tt.pay + 服务端回调置订单状态，
+   前端唯一的职责是：支付成功后重新拉一次已解锁的数据。 */
+async function pay(){
+  const btn = $('#payBtn');
+  btn.disabled = true;
+  btn.textContent = '正在拉起支付…';
+  await new Promise(r => setTimeout(r, 900));          // 模拟 tt.pay 的确认过程
+
+  let data;
+  try {
+    const p = new URLSearchParams({ ...lastQuery, paid: '1' });
+    data = await API.chart(Object.fromEntries(p));
+    if (!data.ok) throw new Error(data.error || '解锁失败');
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = '¥9.9 展开完整解读';
+    return;
+  }
+  DATA = data;
+
+  // 解锁 = 第二次揭示。沿用「显影」语言：墙淡出 → 停一拍 → 段落逐个显影。
+  // 用户刚花了钱，这 2 秒是他对「值不值」的第一判断，不能用瞬间替换糊弄。
+  const pw = $('#pw');
+  gsap.timeline()
+    .to(pw, { opacity: 0, duration: 0.4, ease: 'power1.in' })
+    .add(() => {
+      buildReading();
+      const rds = [...document.querySelectorAll('#reading .rd')].slice(1);
+      gsap.set(rds, { opacity: 0 });
+      gsap.to(rds, { opacity: 1, y: 0, duration: 0.55, stagger: 0.16,
+                     ease: 'power1.out', delay: 0.35 });
+    });
+}
+
+function buildReading(){
+  // 段落节奏：三大（日月升）是主体，元素/相位是补充，格局是彩蛋。
+  // 同一种卡片重复 7 次会变成一堵墙，靠类型区分制造呼吸。
+  const kind = k => k.split('.')[0];
+  const TIER = { sun:'a', moon:'a', asc:'a',
+                 element_dom:'b', element_lack:'b', aspect:'b',
+                 pattern:'c' };
+
+  const secHtml = s => `<div class="rd t-${TIER[kind(s.key)] || 'b'}">
+              <h3 class="serif">${s.heading}<span>${s.title}</span></h3>
+              <p>${s.text}</p>
+            </div>`;
+
+  const open = DATA.sections.filter(s => !s.locked);
+  const locked = DATA.sections.filter(s => s.locked);
+
+  // 付费墙（C 方案）。锁住的段落只有标题没有正文——正文在服务端就没下发。
+  // 标题本身是钩子：它写的是「这张盘」的具体配置，不是通用广告词。
+  const wall = locked.length ? `
+    <div class="pw" id="pw">
+      <h4>这张盘还有 ${locked.length} 段解读未展开</h4>
+      ${locked.map(s => `<div class="pwi">
+          <div class="h">${s.heading}<span>${s.title}</span></div>
+          <div class="sk"></div><div class="sk s2"></div>
+        </div>`).join('')}
+      <button class="paybtn" id="payBtn" onclick="pay()">¥9.9 展开完整解读</button>
+      <div class="paysub">永久回看 · 图可保存分享 · 虚拟内容，付款后即时交付</div>
+    </div>` : '';
+
+  $('#reading').innerHTML = open.map(secHtml).join('') + wall
+  // 留存物：读完必须有出口。整个分发模型建立在用户把图发出去上，
+  // 没有这个区块，星盘就困在一条死胡同里。
+  // 对话入口。静态解读读完就结束了，没有下一步——而真正有价值的是
+  // 「我这个具体的坎怎么过」。这个入口把一次性消费变成可持续的服务。
+  + `<div class="toChat">
+       <p class="tcHint">读完了，但你大概不是为了知道自己是什么星座才来的。</p>
+       <button class="tcBtn" onclick="openChat()">带着我的盘，聊聊具体的事</button>
+     </div>`
+  // 留存物：读完必须有出口。整个分发模型建立在用户把图发出去上，
+  // 没有这个区块，星盘就困在一条死胡同里。
+  + `<div class="keep">
+       <div class="seal serif">星<br>圖</div>
+       <p class="kept">依 ${DATA.subtitle.trim()}<br>的真实天体位置排算</p>
+       <button class="save" onclick="saveChart()">保 存 图 片</button>
+       <button class="share" onclick="openShare()">分 享 给 朋 友</button>
+     </div>`;
+}
+
+/* ============ 对话 ============
+   定位：基于星盘的自我觉察对话，不是占卜。
+   这不是措辞包装——它决定了每一处设计（见 engine/dialogue.py 的边界规则）。
+
+   下面 DEMO_TURNS 是**按提示词框架手写的示范应答**，用来定文案质量标尺：
+   接真模型前，先明确「什么样的回答算合格」，否则调提示词没有靶子。
+   每条都满足：150~260字 / 至少引用一次具体配置 / 观察可被反驳 /
+   三个引导问题都是「我……」开头的自我觉察式提问。                     */
+
+let convoState = { busy: false, turn: 0 };
+
+// 开场白必须用**真实盘数据**拼。写死星座名就等于在演示「AI 不看数据瞎编」——
+// 而「注入真实计算结果」恰恰是这个产品唯一的护城河，示范里不能自己拆掉。
+function demoOpening(){
+  const h = DATA?.hooks || {};
+  const tail = h.headline
+    ? `你盘里有一个<em>${h.headline.split('（')[0]}</em>，那是这张盘最特别的地方。`
+    : (h.dominant_element
+        ? `你盘里<em>${h.dominant_element}象</em>最重，这决定了你处理事情的默认方式。`
+        : '');
+  return {
+    text: `这是你的盘：<em>${DATA?.title || '—'}</em>。${tail}`
+        + '我们可以从任何一个你正卡着的地方开始——'
+        + '说具体的事，比说「我最近很迷茫」有用得多。',
+    chips: [
+      '我最近在一件事上反复犹豫，想弄明白自己在纠结什么',
+      '我总是重复同一种关系模式，想看看是怎么回事',
+      '我想知道我最容易消耗自己的地方在哪',
+    ],
+  };
+}
+
+// 关键词 → 示范应答。全部从**当前这张盘的真实钩子**拼装，不写死星座名。
+// 真实版本由模型生成，这里用来立文案质量标尺 + 验证呈现。
+function demoTurns(){
+  const h = DATA?.hooks || {};
+  const el = h.elements || {};
+  const dom = h.dominant_element || '土';
+  const lack = (h.lacking_elements || [])[0];
+  const tight = (h.tightest || [])[0] || '';
+  const moon = (DATA?.sections || []).find(s => s.key.startsWith('moon.'));
+  const moonName = moon ? moon.heading.replace('月亮 ', '') : '';
+
+  return [
+    {
+      match: ['犹豫', '纠结', '决定', '选'],
+      text: `你盘里<em>${dom}象 ${el[dom] || 0} 颗</em>`
+          + (lack ? `、<em>${lack}象一颗都没有</em>` : '')
+          + '，这个配置的人做决定时会本能地先算成本、先看可行性，'
+          + '情绪那一票基本不参与投票。所以你现在的「犹豫」可能不是在两个选项之间'
+          + '摇摆——你早就算清楚哪个更划算了，卡住的是另一件事：这个更划算的选项，'
+          + '你并不想要。<br><br>'
+          + (lack ? `缺${lack}象不代表你没感受，是感受进不了你的决策流程。`
+                  : '感受不是没有，是它排在流程的最后一位。')
+          + '它们会堵在外面，表现成一种说不清的不情愿。',
+      chips: [
+        '我怎么分辨「算清楚了」和「真的想要」',
+        '我在什么情况下会允许自己按感受做决定',
+        '我这种把感受排在最后的习惯是从哪来的',
+      ],
+    },
+    {
+      match: ['关系', '模式', '感情', '重复'],
+      text: `你的<em>月亮${moonName}</em>决定了你的安全感从哪来，`
+          + `而你最紧密的一个相位是<em>${tight}</em>——容许度这么小，`
+          + '意味着它不是偶尔起作用，是一直在起作用。<br><br>'
+          + '重复出现的关系模式，通常不是你「运气不好」，'
+          + '而是你在每段关系里都会走到同一个位置上，'
+          + '然后用同一种方式反应。那个位置是哪里，比对方是谁更值得看。',
+      chips: [
+        '我在关系里最常回到的那个位置是什么',
+        '我一般是在什么时刻开始撤退的',
+        '我上一次没有按老方式反应，是什么情况',
+      ],
+    },
+    {
+      match: ['消耗', '累', '内耗'],
+      text: `看你最紧密的相位：<em>${tight}</em>，全盘最精确的一个。`
+          + '容许度越小，这股张力越常出现在日常里，不是特殊场合才冒头。<br><br>'
+          + `再看元素：<em>${dom}象 ${el[dom] || 0} 颗</em>`
+          + (lack ? `，${lack}象为零` : '')
+          + '。你的消耗大概率不在事情本身，在事后——'
+          + '你会反复回放，把已经结束的事在脑子里再过一遍，'
+          + '而那一遍不产生任何新结论，只消耗。',
+      chips: [
+        '我最近一次「事后反复回放」是什么事',
+        '我在哪些场合能停下来不再想',
+        '我把这股劲用在别处会是什么样',
+      ],
+    },
+  ];
+}
+
+const DEMO_FALLBACK = {
+  text: '这个我这张盘答不了——它不在星盘能说的范围里。<br><br>能谈的是你自己的模式：'
+      + '你在这件事里的反应、你反复回到的那个位置、你习惯用什么方式处理它。'
+      + '如果你愿意说得更具体一点，我们从那儿进去。',
+  chips: [
+    '我在这件事上最真实的感受是什么',
+    '我以前遇到类似情况是怎么处理的',
+    '我想改变的到底是处境还是自己的反应',
+  ],
+};
+
+function toggleChartBar(){ $('#chartBar').classList.toggle('open');
+  $('#cbToggle').textContent = $('#chartBar').classList.contains('open') ? '收起' : '展开'; }
+
+function fillChartBar(){
+  if (!DATA) return;
+  $('#cbTitle').textContent = DATA.title;
+  const h = DATA.hooks || {};
+  const el = h.elements || {};
+  $('#cbDetail').innerHTML =
+      `<b>元素</b> ${['火','土','风','水'].map(k=>k+(el[k]||0)).join('  ')}`
+    + `　主导${h.dominant_element||'—'}象`
+    + (h.lacking_elements?.length ? `，缺${h.lacking_elements.join('/')}象` : '')
+    + (h.headline ? `<br><b>格局</b> ${h.headline}` : '')
+    + (h.tightest?.length ? `<br><b>最紧密相位</b> ${h.tightest[0]}` : '')
+    + `<br><span style="color:#4E5570">${DATA.subtitle}</span>`;
+}
+
+function pushMsg(cls, html){
+  const d = document.createElement('div');
+  d.className = cls;
+  d.innerHTML = html;
+  $('#convo').appendChild(d);
+  gsap.from(d, { opacity: 0, duration: 0.5, ease: 'power1.out' });
+  $('#convo').scrollTop = $('#convo').scrollHeight;
+  return d;
+}
+
+function setChips(list){
+  $('#chips').innerHTML = list.map(q =>
+    `<button class="chip" onclick="askChip(this)">${q}</button>`).join('');
+  gsap.from('#chips .chip', { opacity: 0, y: 6, duration: 0.4, stagger: 0.07 });
+}
+
+function askChip(btn){ sendMsg(btn.textContent.replace(/^·\s*/, '')); }
+
+function pickReply(q){
+  for (const t of demoTurns()) if (t.match.some(k => q.includes(k))) return t;
+  return DEMO_FALLBACK;
+}
+
+async function sendMsg(preset){
+  if (convoState.busy) return;
+  const inp = $('#chatIn');
+  const q = (preset || inp.value).trim();
+  if (!q) return;
+  inp.value = '';
+  convoState.busy = true;
+  $('#chatSend').disabled = true;
+  $('#chips').innerHTML = '';
+
+  pushMsg('msgU', q);
+  const th = pushMsg('thinking', '<i></i><i></i><i></i>');
+
+  const done = () => {
+    convoState.busy = false;
+    $('#chatSend').disabled = false;
+    convoState.turn++;
+  };
+
+  // 真实调用走 API.streamChat——H5 用 fetch 流，小程序用 tt.request+enableChunked，
+  // 差异全部关在 web/api.js 里，这里的逻辑两端通用。
+  // 模型跑不通时降级到示范应答，保证欠费/断网时原型不开天窗。
+  try {
+    let node = null, acc = '', finished = false, errMsg = null;
+
+    await API.streamChat(
+      { ...lastQuery, msg: q, history: JSON.stringify(convoState.history || []) },
+      ({ t, v }) => {
+        if (t === 'note') {            // 提问被改写时的说明
+          th.remove();
+          pushMsg('msgA', `<span style="color:#7B8098">${v}</span>`);
+        } else if (t === 'delta') {
+          if (!node) { th.remove(); node = pushMsg('msgA', ''); }
+          acc += v;
+          node.innerHTML = acc.replace(/\n/g, '<br>');
+          $('#convo').scrollTop = $('#convo').scrollHeight;
+        } else if (t === 'done') {
+          if (!node) { th.remove(); node = pushMsg('msgA', ''); }
+          // 服务端给的是结构化片段（平台无关），H5 在这里转 HTML
+          node.innerHTML = API.segsToHTML(v.segs);
+          if (v.chips?.length) setChips(v.chips);
+          finished = true;
+        } else if (t === 'blocked') {
+          th.remove();
+          pushMsg('msgA', v);
+          finished = true;
+        } else if (t === 'error') {
+          errMsg = v;
+        }
+      });
+
+    if (errMsg) throw new Error(errMsg);
+    if (!finished) throw new Error('incomplete stream');
+
+    convoState.history = [...(convoState.history || []),
+      { role: 'user', content: q },
+      { role: 'assistant', content: acc }].slice(-6);
+    $('#convo').scrollTop = $('#convo').scrollHeight;
+    return done();
+  } catch (err) {
+    // 降级：用示范应答，原型不至于开天窗
+    th.remove();
+    const reply = pickReply(q);
+    const node = pushMsg('msgA', '');
+    await typeIn(node, reply.text);
+    setChips(reply.chips);
+    return done();
+  }
+}
+
+/** 逐字显影。不是打字机音效那种噱头——它让长文本有被「说出来」的节奏。 */
+async function typeIn(node, html){
+  // 按标签切块，保证 <em>/<br> 完整，不会把标签拆断
+  const parts = html.match(/<[^>]+>|[^<]+/g) || [];
+  let acc = '';
+  for (const p of parts){
+    if (p.startsWith('<')){ acc += p; node.innerHTML = acc; continue; }
+    for (const ch of p){
+      acc += ch;
+      node.innerHTML = acc;
+      $('#convo').scrollTop = $('#convo').scrollHeight;
+      await new Promise(r => setTimeout(r, 16));
+    }
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.activeElement === $('#chatIn')) sendMsg();
+});
+
+function openChat(){
+  show('s4');
+  fillChartBar();
+  if (convoState.turn === 0 && !$('#convo').children.length){
+    // 开场文字：静态拼装盘数据（零延迟，不用等模型）。
+    // 开场三个问题：真实调用模型生成（结合盘的具体配置），不写死。
+    const opText = `这是你的盘：<em>${DATA.title}</em>。`
+      + (DATA.hooks?.headline
+          ? `你盘里有一个<em>${DATA.hooks.headline.split('（')[0]}</em>，那是这张盘最特别的地方。`
+          : '')
+      + '我们可以从任何一个你正卡着的地方开始——说具体的事，比说「我最近很迷茫」有用得多。';
+    const node = pushMsg('msgA', '');
+    typeIn(node, opText);
+    // 开场问题从模型取
+    fetchOpeningChips();
+  }
+}
+
+/** 首轮开场问题：真实调用模型，不写死。失败时退回通用问题。 */
+async function fetchOpeningChips(){
+  // 先丢一个空消息触发首轮调用
+  try {
+    let node = null, acc = '', chips = null;
+    await API.streamChat(
+      { ...lastQuery, msg: '开始吧。', history: '[]' },
+      ({ t, v }) => {
+        if (t === 'done' && v.chips?.length) chips = v.chips;
+      });
+    if (chips) { setChips(chips); return; }
+  } catch (e) { /* 降级 */ }
+  // 降级：模型不可用时用模板（不含盘数据，但比开天窗好）
+  setChips([
+    '我最近在一件事上反复犹豫，想弄明白自己在纠结什么',
+    '我总是重复同一种关系模式，想看看是怎么回事',
+    '我想知道我最容易消耗自己的地方在哪',
+  ]);
+}
+
+/* ============ 分享 ============
+   规则（已敲定）：自己存的图无码，分享给别人的图右下角带二维码。
+   图是唯一有传播力的资产——码跟着图走，看到截图的人才有路径回到我们。
+   H5 无法直接写相册，只能生成图让用户长按保存；小程序里换成
+   tt.saveImageToPhotosAlbum / tt.shareAppMessage，这层 UI 不变。 */
+let sharePngCache = null;   // 带二维码，给别人看的
+let savePngCache = null;    // 无二维码，自己收藏的
+
+/** 分享/保存一律用 PNG：微信和抖音里 SVG 长按存不了相册，必须是位图。 */
+function chartPngUrl(withQR){
+  return API.chartPngUrl({
+    ...lastQuery,
+    paid: DATA.paid ? '1' : '0',
+    ...(withQR ? { share: '1' } : {}),
+  });
+}
+
+async function openShare(){
+  const ov = $('#shareOv');
+  ov.classList.add('on');
+  $('#shareTitle').textContent = '分享你的星图';
+  $('#shareTip').textContent = '长按图片保存或转发 · 扫码的人能起自己的一张';
+  $('#shareStage').innerHTML = '<div class="shLoad">正在生成分享图…</div>';
+  gsap.fromTo(ov, { opacity: 0 }, { opacity: 1, duration: 0.3 });
+
+  if (!sharePngCache){
+    try {
+      const blob = await fetch(chartPngUrl(true)).then(r => {
+        if (!r.ok) throw new Error('生成失败');
+        return r.blob();
+      });
+      sharePngCache = URL.createObjectURL(blob);
+    } catch {
+      $('#shareStage').innerHTML = '<div class="shLoad">生成失败，请重试</div>';
+      return;
+    }
+  }
+  $('#shareStage').innerHTML = `<img src="${sharePngCache}" alt="我的星图">`;
+  const card = $('#shareStage').firstElementChild;
+  gsap.fromTo(card, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power2.out' });
+}
+
+function closeShare(){
+  const ov = $('#shareOv');
+  gsap.to(ov, { opacity: 0, duration: 0.25, onComplete: () => ov.classList.remove('on') });
+}
+
+async function saveChart(){
+  // 自己保存 = 无码那张。复用分享覆盖层展示 PNG，只是不带二维码。
+  // 小程序里这里换成 tt.saveImageToPhotosAlbum，直接写相册，不需要长按。
+  const ov = $('#shareOv');
+  ov.classList.add('on');
+  $('#shareTitle').textContent = '保存你的星图';
+  $('#shareTip').textContent = '长按图片保存到相册 · 这张不带二维码';
+  $('#shareStage').innerHTML = '<div class="shLoad">正在生成图片…</div>';
+  gsap.fromTo(ov, { opacity: 0 }, { opacity: 1, duration: 0.3 });
+
+  if (!savePngCache){
+    try {
+      const blob = await fetch(chartPngUrl(false)).then(r => {
+        if (!r.ok) throw new Error('生成失败');
+        return r.blob();
+      });
+      savePngCache = URL.createObjectURL(blob);
+    } catch {
+      $('#shareStage').innerHTML = '<div class="shLoad">生成失败，请重试</div>';
+      return;
+    }
+  }
+  $('#shareStage').innerHTML = `<img src="${savePngCache}" alt="我的星图">`;
+  gsap.fromTo($('#shareStage').firstElementChild, { opacity: 0, y: 16 },
+    { opacity: 1, y: 0, duration: 0.6, ease: 'power2.out' });
+}
+
+/* ---------- 等待页：太阳系仪 ----------
+   等待是纯损耗，唯一能做的是让它「看起来在动、在算」。所以用不同周期的公转——
+   多个速度同时存在，眼睛会一直有新东西可追，比单点转圈耐看得多。            */
+const NS = 'http://www.w3.org/2000/svg';
+const rnd = (a, b) => a + Math.random() * (b - a);
+const el = (tag, attrs) => {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  return n;
+};
+
+// 轨道：半径 / 公转周期(秒) / 星体半径 / 颜色。内圈快外圈慢，接近真实轨道力学
+const ORBITS = [
+  { r: 46,  t: 2.9, br: 3.0, c: '#E8D5A3' },
+  { r: 74,  t: 4.4, br: 4.2, c: '#C9A961' },
+  { r: 103, t: 6.6, br: 2.6, c: '#8FA8C4' },
+  { r: 131, t: 9.4, br: 3.6, c: '#B08D46' },
+];
+
+let orreryTL = null;
+
+function buildOrrery(){
+  const starsG = $('#stars'), orbitsG = $('#orbits'), bodiesG = $('#bodies');
+  if (starsG.childNodes.length) return;           // 只建一次
+
+  // 背景星野
+  for (let i = 0; i < 64; i++){
+    const s = el('circle', {
+      cx: rnd(4, 296).toFixed(1), cy: rnd(4, 296).toFixed(1),
+      r: rnd(0.5, 1.5).toFixed(2), fill: '#C8D0E8', opacity: rnd(0.12, 0.5).toFixed(2),
+    });
+    starsG.appendChild(s);
+    gsap.to(s, { opacity: rnd(0.55, 0.95), duration: rnd(0.9, 2.4),
+                 repeat: -1, yoyo: true, ease: 'sine.inOut', delay: rnd(0, 2.5) });
+  }
+
+  ORBITS.forEach(o => {
+    orbitsG.appendChild(el('circle', {
+      cx: 150, cy: 150, r: o.r, fill: 'none',
+      stroke: '#2A3050', 'stroke-width': 1, opacity: 0.75,
+    }));
+    // 每个星体套一个绕中心旋转的 g，用 svgOrigin 保证旋转中心准确
+    const g = el('g', {});
+    g.appendChild(el('circle', { cx: 150 + o.r, cy: 150, r: o.br * 2.1,
+                                 fill: o.c, opacity: 0.22, filter: 'url(#soft)' }));
+    g.appendChild(el('circle', { cx: 150 + o.r, cy: 150, r: o.br, fill: o.c }));
+    bodiesG.appendChild(g);
+    gsap.set(g, { rotation: rnd(0, 360), svgOrigin: '150 150' });
+    gsap.to(g, { rotation: '+=360', duration: o.t, repeat: -1, ease: 'none',
+                 svgOrigin: '150 150' });
+  });
+
+  // 中心恒星呼吸
+  gsap.to('#sunHalo', { attr: { r: 33 }, opacity: 0.32, duration: 1.9,
+                        repeat: -1, yoyo: true, ease: 'sine.inOut' });
+  gsap.to('#sun', { attr: { r: 6.6 }, duration: 1.9, repeat: -1, yoyo: true, ease: 'sine.inOut' });
+
+  shootingStar();
+}
+
+// 偶发流星：给等待过程一个不可预期的小事件，避免纯循环带来的呆滞感
+function shootingStar(){
+  const g = $('#shooting');
+  const x = rnd(20, 150), y = rnd(20, 110), len = rnd(26, 46);
+  const line = el('line', { x1: x, y1: y, x2: x + len, y2: y + len * 0.62,
+                            stroke: '#E8D5A3', 'stroke-width': 1.3,
+                            'stroke-linecap': 'round', opacity: 0 });
+  g.appendChild(line);
+  gsap.timeline({ onComplete: () => { line.remove(); gsap.delayedCall(rnd(1.4, 3.4), shootingStar); } })
+    .fromTo(line, { opacity: 0, x: -34, y: -21 },
+                  { opacity: 0.9, x: 0, y: 0, duration: 0.42, ease: 'power2.out' })
+    .to(line, { opacity: 0, x: 40, y: 25, duration: 0.5, ease: 'power2.in' });
+}
+
+/* ============ 滚轮选择器 ============
+   scroll-snap 负责吸附，滚动结束后按 scrollTop / 行高 反算选中项。
+   小程序原生 <picker> 行为一致，这套逻辑到时候直接换成组件即可。 */
+const ITEM_H = 42;
+const wheelState = {};        // { 列id: 当前索引 }
+
+function makeWheel(host, id, items, initIdx, onChange){
+  const col = document.createElement('div');
+  col.className = 'wheel';
+  col.dataset.id = id;
+  col.innerHTML = '<div class="pad"></div>'
+    + items.map(v => `<div class="wi">${v}</div>`).join('')
+    + '<div class="pad"></div>';
+  host.appendChild(col);
+
+  // paintIdx 直接按给定索引着色；paint 才从 scrollTop 反推。
+  // 两者必须分开——隐藏状态下 scrollTop 恒为 0，用 paint 初始化会把初值抹掉。
+  const paintIdx = (i) => {
+    wheelState[id] = Math.max(0, Math.min(items.length - 1, i));
+    [...col.querySelectorAll('.wi')].forEach((e, k) =>
+      e.classList.toggle('sel', k === wheelState[id]));
+  };
+  const paint = () => paintIdx(Math.round(col.scrollTop / ITEM_H));
+
+  let t = null;
+  col.addEventListener('scroll', () => {
+    // 隐藏时 scrollTop 恒为 0。syncWheels 写入 scrollTop 后 scroll 事件是异步派发的，
+    // 若此时用户已翻到下一屏，这里会把用户选好的值读成 0 并悄悄覆盖掉——
+    // 表现为「明明选了 14:30，出来的盘却是 00:00」。必须挡掉。
+    if (col.offsetParent === null) return;
+    paint();
+    clearTimeout(t);
+    t = setTimeout(() => onChange && onChange(wheelState[id]), 90);
+  });
+
+  // display:none 的元素没有滚动盒，scrollTop 写不进去。滚轮建好时后面两屏
+  // 还是隐藏的，所以初始值必须记下来，等那一屏显示出来再由 syncWheels() 补上。
+  paintIdx(initIdx || 0);                    // 先定状态
+  col.scrollTop = wheelState[id] * ITEM_H;   // 可见时立即生效；隐藏时由 syncWheels 补
+  return col;
+}
+
+/** 把某一屏里所有滚轮的滚动位置对齐到 wheelState。切屏后必须调一次。 */
+function syncWheels(panel){
+  panel.querySelectorAll('.wheel').forEach(col => {
+    const want = (wheelState[col.dataset.id] || 0) * ITEM_H;
+    if (col.scrollTop !== want) col.scrollTop = want;
+    const i = wheelState[col.dataset.id] || 0;
+    [...col.querySelectorAll('.wi')].forEach((e, k) => e.classList.toggle('sel', k === i));
+  });
+}
+
+const range = (a, b) => Array.from({length: b - a + 1}, (_, i) => a + i);
+const pad2 = n => String(n).padStart(2, '0');
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+
+let REGION_DATA = {};
+const wheelVal = (id, items) => items[wheelState[id] ?? 0];
+
+const YEARS = range(1940, 2026);
+const MONTHS = range(1, 12);
+const HOURS = range(0, 23);
+const MINUTES = range(0, 59);
+
+function buildWheels(){
+  // ---- 日期。月份变化时日数要跟着变，2 月不能出现 31 号 ----
+  const host = $('#wDate');
+  host.innerHTML = '';
+  const rebuildDays = () => {
+    const y = wheelVal('y', YEARS), m = wheelVal('m', MONTHS);
+    const old = host.querySelector('[data-id="dd"]');
+    const keep = Math.min(wheelState['dd'] ?? 14, daysIn(y, m) - 1);
+    if (old) old.remove();
+    makeWheel(host, 'dd', range(1, daysIn(y, m)).map(pad2), keep);
+  };
+  makeWheel(host, 'y', YEARS, YEARS.indexOf(1990), rebuildDays);
+  makeWheel(host, 'm', MONTHS.map(pad2), 5, rebuildDays);
+  rebuildDays();
+
+  // ---- 时间 ----
+  const ht = $('#wTime');
+  ht.innerHTML = '';
+  makeWheel(ht, 'hh', HOURS.map(pad2), 14);
+  makeWheel(ht, 'mi', MINUTES.map(pad2), 30);
+
+  // ---- 城市：省份 → 城市 两列联动 ----
+  const hc = $('#wCity');
+  hc.innerHTML = '';
+  const regions = Object.keys(REGION_DATA);
+  const rebuildCities = () => {
+    const r = wheelVal('rg', regions);
+    const old = hc.querySelector('[data-id="ct"]');
+    if (old) old.remove();
+    wheelState['ct'] = 0;
+    makeWheel(hc, 'ct', REGION_DATA[r], 0);
+  };
+  // 默认省份=上海（它现在是独立省份，城市只有上海本身），回退到第一个省
+  const defP = regions.indexOf('上海') >= 0 ? regions.indexOf('上海') : 0;
+  makeWheel(hc, 'rg', regions, defP, rebuildCities);
+  makeWheel(hc, 'ct', REGION_DATA[regions[wheelState['rg']]], 0);
+}
+
+/** 滚轮当前值 → API 参数 */
+function pickedDate(){
+  const y = wheelVal('y', YEARS), m = wheelVal('m', MONTHS);
+  const days = range(1, daysIn(y, m)).map(pad2);
+  return `${y}-${pad2(m)}-${wheelVal('dd', days)}`;
+}
+function pickedTime(){
+  return `${wheelVal('hh', HOURS.map(pad2))}:${wheelVal('mi', MINUTES.map(pad2))}`;
+}
+function pickedCity(){
+  const regions = Object.keys(REGION_DATA);
+  return wheelVal('ct', REGION_DATA[wheelVal('rg', regions)] || ['北京']);
+}
+
+/* ============ 封面 ============
+   构造参考星盘仪的分度盘：刻度朝内（不是向外辐射成钟面），
+   72 格三级分度制造精密感，星野在底层极慢漂移。         */
+function buildCover(){
+  const CX = 120, CY = 120;
+
+  // ---- 分度盘：72 格 = 每 5°。三级长度，越粗的越少，节奏感来自密度差 ----
+  const ticks = [];
+  for (let i = 0; i < 72; i++){
+    const deg = i * 5, a = (deg - 90) * Math.PI / 180;
+    const cardinal = deg % 90 === 0;      // 四正位
+    const major = deg % 30 === 0;         // 十二宫界
+    const len = cardinal ? 11 : major ? 7 : 3.2;
+    const op  = cardinal ? .85 : major ? .55 : .26;
+    const r2 = 99, r1 = r2 - len;         // 朝内长出去
+    ticks.push(`<line x1="${(CX+r1*Math.cos(a)).toFixed(2)}" y1="${(CY+r1*Math.sin(a)).toFixed(2)}"
+                      x2="${(CX+r2*Math.cos(a)).toFixed(2)}" y2="${(CY+r2*Math.sin(a)).toFixed(2)}"
+                      stroke="#C9A961" stroke-width="${cardinal ? .9 : .7}"
+                      opacity="${op}" stroke-linecap="round"/>`);
+  }
+  $('#cvTicks').innerHTML = ticks.join('');
+
+  // ---- 星野：固定星位（不随机，每次打开一样，才像「一张图」而不是特效） ----
+  // 亮度整体上调：之前 0.32~0.85 在深底上几乎看不见。
+  // 每颗星 = 光晕 + 实心核，光晕半径是核的 5 倍——这才是「星」而不是「点」。
+  const STARS = [
+    [ 52,-30, 1.8,1.00], [-64, 18, 1.3,.72], [  8,-62, 1.1,.62],
+    [-28,-44, 2.1,1.00], [ 40, 46, 1.4,.78], [-50, 52, 1.0,.55],
+    [ 66,  8, 1.2,.68], [-12, 30, 1.6,.85], [ 24, 12, 0.9,.50],
+    [-70,-16, 1.1,.58], [ 18, 70, 1.3,.65],
+  ];
+  $('#cvStars').innerHTML = STARS.map(([x, y, r, o], i) =>
+    `<g class="cvStar" data-i="${i}" opacity="${o}">
+       <circle cx="${CX+x}" cy="${CY+y}" r="${(r*5).toFixed(1)}" fill="url(#cvGlow)"/>
+       <circle cx="${CX+x}" cy="${CY+y}" r="${r}" fill="#F2F6FF"/>
+     </g>`).join('')
+    // 三颗连成一个极淡的星座线，暗示「这些点之间有关系」
+    + `<path d="M${CX-28} ${CY-44} L${CX+52} ${CY-30} L${CX+66} ${CY+8}"
+             fill="none" stroke="#8894BE" stroke-width=".5" opacity=".09"/>`;
+}
+
+function coverIntro(){
+  buildCover();
+  const stars = gsap.utils.toArray('.cvStar');
+
+  // 每颗星的基准亮度先存下来。闪烁必须用绝对值驱动——
+  // 相对值 '*=0.45' 是在补间「启动那一刻」求值的，若那时入场还没把星星提亮，
+  // 算出来就是 0×0.45=0，而且这个 to 补间会反过来覆盖入场终值，星星永久全黑。
+  stars.forEach(s => s.dataset.base = s.getAttribute('opacity'));
+
+  gsap.timeline({ defaults: { ease: 'power2.out' }, onComplete: startTwinkle })
+    .from('.cvRing', { drawSVG: '0%', duration: 1.5, stagger: 0.22, ease: 'power2.inOut' })
+    // 刻度从正上方顺时针扫出来，像分度盘被刻出来
+    .from('#cvTicks line', { opacity: 0, duration: 0.5,
+                             stagger: { each: 0.009, from: 'start' } }, '-=1.0')
+    .from(stars, { opacity: 0, duration: 1.1, scale: 0.4, transformOrigin: 'center',
+                   stagger: { each: 0.05, from: 'random' } }, '-=0.7')
+    .from('.cbrand', { opacity: 0, duration: 1.0 }, '-=0.5')
+    .from('.ctag',   { opacity: 0, duration: 0.8 }, '-=0.6')
+    .from('.cta, .chint', { opacity: 0, y: 6, duration: 0.7, stagger: 0.1 }, '-=0.4');
+
+  /* 流星：随机位置、随机角度、随机间隔。
+     每次一颗，划完即销毁，下一颗的等待时间重新随机——
+     用 CSS 循环会产生固定周期，那就变成「定时特效」而不是「偶然看见」。 */
+  function meteor(){
+    const g = $('#cvMeteors');
+    if (!g) return;
+    const len = rnd(26, 46);                     // 拖尾长度
+    const ang = rnd(18, 42) * Math.PI / 180;     // 斜向下，接近真实流星
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    // 起点落在盘的左上半区，终点斜穿过去
+    const x0 = rnd(30, 150), y0 = rnd(28, 120);
+    const travel = rnd(90, 150);
+
+    const line = el('line', {
+      x1: x0.toFixed(1), y1: y0.toFixed(1),
+      x2: (x0 + len * dx).toFixed(1), y2: (y0 + len * dy).toFixed(1),
+      stroke: 'url(#cvMeteor)', 'stroke-width': rnd(1.0, 1.6).toFixed(2),
+      'stroke-linecap': 'round', opacity: 0,
+    });
+    g.appendChild(line);
+
+    gsap.timeline({
+      onComplete: () => {
+        line.remove();
+        gsap.delayedCall(rnd(3.5, 9), meteor);   // 间隔随机，没有节拍
+      },
+    })
+      .fromTo(line, { opacity: 0, x: 0, y: 0 },
+        { opacity: 1, duration: 0.18, ease: 'power2.out' })
+      .to(line, { x: travel * dx, y: travel * dy, duration: rnd(0.75, 1.15),
+                  ease: 'power1.in' }, 0)
+      .to(line, { opacity: 0, duration: 0.4, ease: 'power2.in' }, '-=0.42');
+  }
+
+  // 静止后唯一的活物：星星各自呼吸，周期互质，永不同步
+  function startTwinkle(){
+    stars.forEach((s, i) => {
+      const base = parseFloat(s.dataset.base);
+      gsap.set(s, { opacity: base });
+      gsap.fromTo(s, { opacity: base },
+        { opacity: base * 0.45, duration: 2.4 + (i % 5) * 0.9,
+          repeat: -1, yoyo: true, ease: 'sine.inOut', delay: i * 0.35 });
+    });
+    gsap.delayedCall(rnd(1.2, 3), meteor);   // 入场落定后才开始有流星
+  }
+}
+
+function start(){
+  // 如果城市数据还没从服务端拉回来（慢了/网不好），先等着，
+  // 否则滚轮还没建好，syncWheels 找不到元素，点了没反应
+  if (!Object.keys(REGION_DATA).length) {
+    API.cities().then(d => { REGION_DATA = d.regions; buildWheels(); start(); });
+    return;
+  }
+  show('s1');
+  document.querySelectorAll('.ask').forEach((a,i)=>a.classList.toggle('on', i===0));
+  const q0 = document.querySelector('.ask[data-q="0"]');
+  syncWheels(q0);   // s1 加载时是隐藏的，滚轮初始位置要在这里补
+  gsap.fromTo(q0.children, { opacity:0, y:14 },
+    { opacity:1, y:0, duration:0.5, stagger:0.06, ease:'power2.out' });
+}
+
+/* 一屏一问的推进。每次切换给一个极轻的位移，是「翻页」不是「弹窗」。 */
+let noTime = false;
+
+function ask(n){
+  const cur = document.querySelector('.ask.on');
+  const nxt = document.querySelector(`.ask[data-q="${n}"]`);
+  if (!nxt) return;
+  cur.classList.remove('on');
+  nxt.classList.add('on');
+  syncWheels(nxt);          // 这一屏刚可见，滚轮位置要在这里才补得上
+  gsap.fromTo(nxt.children,
+    { opacity: 0, y: 14 },
+    { opacity: 1, y: 0, duration: 0.5, stagger: 0.06, ease: 'power2.out' });
+}
+
+function skipTime(){
+  noTime = true;
+  ask(2);
+}
+
+async function go(){
+  show('s2');
+  buildOrrery();
+
+  // 进度与阶段文案同步推进：第 n 格填满 = 第 n 步算完
+  const segs = [...document.querySelectorAll('.seg')];
+  segs.forEach(s => { s.classList.remove('now'); gsap.set(s.querySelector('i'), { scaleX: 0 }); });
+  const advance = (n) => {
+    segs.forEach((s, k) => s.classList.toggle('now', k === n));
+    if (n > 0) gsap.to(segs[n-1].querySelector('i'), { scaleX: 1, duration: .45, ease: 'power2.out' });
+  };
+  advance(0);
+
+  let i = 0;
+  const iv = setInterval(() => {
+    i++;
+    $('#calcTxt').textContent = STEPS[i % STEPS.length];
+    advance(Math.min(i, segs.length - 1));
+  }, 640);
+
+  // 真实调用后端：用户填的东西在这里第一次起作用。
+  // noTime 时不传 time，服务端据此走免费版（无上升、无宫位）。
+  lastQuery = {
+    date: pickedDate(),
+    time: noTime ? '' : pickedTime(),
+    city: pickedCity(),
+  };
+  const p = new URLSearchParams(lastQuery);
+
+  let data;
+  try {
+    data = await API.chart(Object.fromEntries(p));
+    if (!data.ok) throw new Error(data.error || '计算失败');
+  } catch (err) {
+    clearInterval(iv);
+    $('#calcTxt').textContent = '算不出来：' + err.message;
+    $('#calcTxt').style.color = '#C4644F';
+    return;
+  }
+  DATA = data;
+  // 新盘：作废两张缓存图，否则会把上一个人的盘分享出去
+  if (sharePngCache) URL.revokeObjectURL(sharePngCache);
+  if (savePngCache) URL.revokeObjectURL(savePngCache);
+  sharePngCache = savePngCache = null;
+
+  await new Promise(r => setTimeout(r, 2400));
+  clearInterval(iv);
+  // 收尾：四格全部填满再进入揭示，不让进度条停在半截上
+  segs.forEach(s => s.classList.remove('now'));
+  gsap.to(segs.map(s => s.querySelector('i')), { scaleX: 1, duration: .3, stagger: .05 });
+  await new Promise(r => setTimeout(r, 340));
+
+  $('#chartWrap').innerHTML = data.svg;
+  buildReading();
+  show('s3');
+  $('#s3').scrollTop = 0;
+  replay();
+}
+
+function replay(){
+  if (tl) tl.kill();
+  const q = gsap.utils.selector('#chartWrap');
+
+  tl = gsap.timeline({ defaults:{ ease:'power2.out' } });
+  tl.set('#chartWrap svg', { opacity:1 })
+    // 1. 先建立空间：两个同心环描出来
+    .from(q('.c-rings circle'), { drawSVG:'0%', duration:0.8, stagger:0.11, ease:'power2.inOut' })
+    // 2. 刻度密集扫过，制造「精密仪器」感
+    .from(q('.c-ticks line'),  { opacity:0, duration:0.4, stagger:{ each:0.004, from:'start' } }, '-=0.5')
+    // 3. 星座符号显影。纯透明度，不带任何位移或缩放——符号本来就刻在环上，
+    //    只是被「照亮」，不是从别处飞进来
+    .from(q('.c-signs text'),  { opacity:0, duration:0.5, stagger:0.03,
+                                 ease:'power1.out' }, '-=0.34')
+    // 4. 宫位骨架
+    .from(q('.c-houses line'), { drawSVG:'0%', duration:0.5, stagger:0.018 }, '-=0.3')
+    .from(q('.c-houses text'), { opacity:0, duration:0.32, stagger:0.014 }, '-=0.42')
+    // 5. 相位线从中点向两端展开——这是视觉上最像「在计算」的一步
+    .from(q('.c-asp'),         { drawSVG:'50% 50%', duration:0.6, stagger:0.015,
+                                 ease:'power1.inOut' }, '-=0.36')
+    // 6. 行星最后落位，它们才是主角
+    .from(q('.c-lead'),        { opacity:0, duration:0.28, stagger:0.04 }, '-=0.5')
+    // 行星「显影」：纯透明度渐入。行星的位置是被计算出来的事实，不是飞进来的物件，
+    //    任何缩放/位移都会让它看起来像 UI 控件而不是天体
+    .from(q('.c-glyph'),       { opacity:0, duration:0.55, stagger:0.055,
+                                 ease:'power1.out' }, '-=0.5')
+    .from(q('.c-retro'),       { opacity:0, duration:0.35, stagger:0.05 }, '-=0.5')
+    // 7. 题名与署名。页面文字不是天体，保留极轻微的上移是常规排版动效，
+    //    但幅度压到几乎察觉不到，避免和上面的「显影」语言打架
+    .from(q('.c-brand'),       { opacity:0, duration:0.7 }, '-=0.62')
+    .from(q('.c-footer text'), { opacity:0, y:6, duration:0.55, stagger:0.09 }, '-=0.5')
+    // 8. 一次呼吸 —— 星盘画完后什么都不发生的 0.55 秒。
+    //    仪式感来自停顿：不给这一拍，「揭示」就退化成「加载完毕」。
+    .to({}, { duration: 0.55 })
+    .from('.rd',               { opacity:0, y:10, duration:0.5, stagger:0.1 })
+    .from('.keep',             { opacity:0, y:12, duration:0.6 }, '-=0.25');
+
+  tl.timeScale(speed);
+}
+
+function setSpeed(s, btn){
+  speed = s;
+  document.querySelectorAll('.ctl button').forEach(b => b.classList.remove('act'));
+  btn.classList.add('act');
+  if (tl) tl.timeScale(s);
+}
+
+// 城市数据来自服务端，滚轮要等它到位才能建
+API.cities().then(d => {
+  REGION_DATA = d.regions;
+  buildWheels();
+});
+
+function reset(){
+  // 对话页的返回是「退回结果页」，不是退到封面——聊到一半被扔回首页
+  // 等于把上下文清空，用户会以为对话没了
+  if (document.querySelector('#s4').classList.contains('on')) return show('s3');
+
+  if (tl) tl.kill();
+  noTime = false;
+  convoState = { busy: false, turn: 0 };
+  $('#convo').innerHTML = '';
+  $('#chips').innerHTML = '';
+  document.querySelectorAll('.ask').forEach((a, i) => a.classList.toggle('on', i === 0));
+  show('s0');       // 返回 = 回封面。封面是「家」，第一问不是
+}
+
+// 封面入场：必须放在脚本最末尾。
+// coverIntro 内部用到 $、buildCover 等——它们用 const 定义，有暂时性死区，
+// 在定义之前调用会抛「Cannot access '$' before initialization」，
+// 导致整个脚本中断、所有函数未定义、页面空白且按钮无反应（踩过这个坑）。
+coverIntro();
+</script>
+</body>
+</html>

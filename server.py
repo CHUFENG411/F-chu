@@ -1,0 +1,342 @@
+"""
+本地 API 服务：把「用户输入」真正接到「星历计算 + 文案组装」上。
+
+在此之前原型跑的是预生成的固定 JSON，输入框填什么都不影响结果。
+这个服务就是生产环境那个 HTTP API 的最小版本——同样的输入输出契约，
+之后换成正式框架时接口不用改。
+
+跑法：./.venv/bin/python server.py    （或用 preview 的 launch.json）
+接口：GET /api/chart?date=1990-06-15&time=14:30&city=上海
+      time 省略或传 unknown → 走时间未知的免费版
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import traceback
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import qrcode
+
+from data.cities import REGIONS, lookup
+from engine.analysis import analyze
+from engine.chart_svg import render
+from engine.ephemeris import SIGNS, compute
+from engine.dialogue import build_system_prompt
+from engine.guard import check as guard_check
+from engine.guard import stats as guard_stats
+from engine.llm import (LLMUnavailable, check_output, reframe_input,
+                        split_reply, stream_chat, to_segments)
+from engine.png import preflight, to_png
+from engine.reading import build
+from engine.themes import THEMES
+
+ROOT = pathlib.Path(__file__).parent
+PORT = 4173
+
+# 上线前换成真实的小程序落地链接（抖音生成的短链或 scheme）。
+# 二维码印在每一张可保存的图上——图被转发到哪，获客入口就跟到哪。
+QR_URL = "https://v.douyin.com/xingtu-placeholder"
+
+
+def _qr_matrix(url: str) -> list[list[bool]]:
+    q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(url)
+    q.make()
+    return q.get_matrix()
+
+
+QR = _qr_matrix(QR_URL)
+
+def _parse_birth(date: str, time: str, city: str) -> dict:
+    """「日期/时间/城市」→ compute() 参数。起盘和对话共用，避免两处各写一遍。"""
+    y, mo, d = (int(x) for x in date.split("-"))
+    known = bool(time) and time.lower() not in ("unknown", "none", "")
+    hour = minute = None
+    if known:
+        hh, mm = time.split(":")
+        hour, minute = int(hh), int(mm)
+    _std, lat, lon, tz = lookup(city)
+    return dict(year=y, month=mo, day=d, hour=hour,
+                minute=minute or 0, lat=lat, lon=lon, tz=tz)
+
+
+def _followup_chips(chart, history, asked, answer) -> list[str]:
+    """
+    兜底：当主回复没带出三个引导问题时，单独再要一次。
+    只要问题、不要正文——一次极短的补充调用。
+    """
+    from engine.dialogue import build_context
+    from engine.llm import split_reply, stream_chat
+
+    sys = (
+        "你在帮一个占星对话产品生成「用户下一句最可能想追问的问题」。\n"
+        "站在用户视角、用第一人称向解读者发问——是用户想问的，不是反问用户。\n"
+        "结合下面盘的配置和刚才的问答，只输出三行，每行以 `- ` 开头，一个问题。\n"
+        "不要任何别的文字。\n\n" + build_context(chart)
+    )
+    convo = (history or []) + [
+        {"role": "user", "content": asked},
+        {"role": "assistant", "content": answer},
+    ]
+    try:
+        full = "".join(stream_chat(sys, convo[-6:],
+                                   "根据以上，给我三个我接下来最想追问你的问题。"))
+    except Exception:
+        return []
+    _, chips = split_reply("---\n" + full)   # 强制走 --- 之后的解析
+    return chips[:3]
+
+
+def make_chart(date: str, time: str, city: str, theme_key: str = "deep_space",
+               paid: bool = False, share: bool = False,
+               embed_fonts: bool = True) -> dict:
+    """
+    share=True 时才在图上打二维码。
+
+    起盘后自己看的那张不该有码——那是自己的东西，印个广告在上面很扫兴。
+    只有用户主动点「分享」生成的那张才带码，那时候它是给别人看的。
+
+    embed_fonts：JSON 里的 svg 给浏览器内联显示，必须嵌字体（否则符号变 emoji）；
+    /api/chart.png 走服务端 cairosvg 渲染，用系统字体，传 False。
+    """
+    y, mo, d = (int(x) for x in date.split("-"))
+
+    time_known = bool(time) and time.lower() not in ("unknown", "none", "")
+    hour = minute = None
+    if time_known:
+        hh, mm = time.split(":")
+        hour, minute = int(hh), int(mm)
+
+    std, lat, lon, tz = lookup(city)
+
+    chart = compute(year=y, month=mo, day=d,
+                    hour=hour, minute=minute or 0,
+                    lat=lat, lon=lon, tz=tz)
+    hooks = analyze(chart)
+    sections = build(chart, hooks)
+
+    sun, moon = chart.get("太阳"), chart.get("月亮")
+    title = f"{sun.sign}日 · {moon.sign}月"
+    if chart.time_known and chart.asc is not None:
+        title += f" · {SIGNS[int(chart.asc // 30)]}升"
+
+    shown_city = std or city or "北京"
+    sub = f"{y}.{mo:02d}.{d:02d}"
+    sub += f"  {hour:02d}:{minute:02d}  {shown_city}" if time_known else f"  {shown_city}  ·  时间未知"
+
+    svg = render(chart, THEMES[theme_key], title=title, subtitle=sub,
+                 qr=QR if share else None, embed_fonts=embed_fonts)
+
+    # 付费墙（C 方案）：图 + 第一段（太阳）免费，其余段落付费解锁。
+    # 门禁必须在这里做——未付费时锁住的段落**不发正文**，前端遮挡都是假锁，
+    # 打开控制台就能看到全文。
+    sec_payload = []
+    for i, s in enumerate(sections):
+        if paid or i == 0:
+            sec_payload.append({"key": s.key, "heading": s.heading,
+                                "title": s.title, "text": s.text})
+        else:
+            sec_payload.append({"key": s.key, "heading": s.heading,
+                                "title": s.title, "locked": True})
+
+    return {
+        "ok": True,
+        "title": title,
+        "subtitle": sub,
+        "time_known": chart.time_known,
+        "city_matched": bool(std),
+        "city_used": shown_city,
+        "paid": paid,
+        "locked_count": 0 if paid else max(0, len(sections) - 1),
+        "svg": svg,
+        "sections": sec_payload,
+        "hooks": {
+            "elements": hooks.elements,
+            "dominant_element": hooks.dominant_element,
+            "lacking_elements": hooks.lacking_elements,
+            "dominant_mode": hooks.dominant_mode,
+            "headline": str(hooks.headline) if hooks.headline else None,
+            "patterns": [str(p) for p in hooks.personal_patterns],
+            "tightest": [f"{a.a}{a.kind}{a.b} {a.orb:.2f}°" for a in hooks.tightest[:3]],
+        },
+        "meta": {
+            "lat": lat, "lon": lon, "tz": tz,
+            "jd": chart.meta["jd"],
+            "house_system": chart.meta["house_system"],
+            "house_system_fallback": chart.meta["house_system_fallback"],
+            "moon_uncertain": chart.moon_uncertain,
+        },
+    }
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(ROOT), **kw)
+
+    def _json(self, obj: dict, code: int = 200) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _png(self, data: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _sse(self, kind: str, payload) -> None:
+        chunk = f"data: {json.dumps({'t': kind, 'v': payload}, ensure_ascii=False)}\n\n"
+        self.wfile.write(chunk.encode("utf-8"))
+        self.wfile.flush()
+
+    def _chat(self, q: dict) -> None:
+        one = lambda k, d="": (q.get(k) or [d])[0].strip()
+        msg = one("msg")
+
+        # 限流。公网暴露时每次调用都在花钱，没闸门余额会被刷光。
+        # 取真实客户端 IP：隧道/反代会把它放在 X-Forwarded-For。
+        fwd = self.headers.get("X-Forwarded-For", "")
+        ip = fwd.split(",")[0].strip() or self.client_address[0]
+        allowed, why = guard_check(ip)
+        if not allowed:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+            return self._sse("blocked", why)
+        try:
+            chart = compute(
+                **_parse_birth(one("date"), one("time"), one("city")))
+        except Exception as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+
+        # 入口过滤：算命式提问先改写成觉察式，不直接拒答
+        asked, note = reframe_input(msg)
+        history = json.loads(one("history", "[]") or "[]")[-6:]
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+
+        if note:
+            self._sse("note", note)
+
+        full = ""
+        first_turn = not history  # 没有历史 = 首轮，用 OPENING_RULE
+        try:
+            for piece in stream_chat(build_system_prompt(chart, first_turn=first_turn),
+                                     history, asked):
+                full += piece
+                # `---` 之后是引导问题，不往正文里流
+                if "---" not in full:
+                    self._sse("delta", piece)
+        except LLMUnavailable as e:
+            return self._sse("error", str(e))
+
+        body, chips = split_reply(full)
+        ok, hits = check_output(body)
+        if not ok:
+            # 出口拦截。宁可少说一句，也不能把算命式表述发出去——
+            # 《生成式AI管理办法》第9条：提供者承担内容生产者责任。
+            print(f"[出口拦截] {hits}  «{body[:60]}»")
+            return self._sse("blocked", "这段回应触到了不该谈的范围，换个角度问问看。")
+        if hits:
+            print(f"[出口存疑] {hits}")
+
+        # 兜底：模型有时忘了输出 `---` 和三个问题。补要一次——
+        # 引导问题是产品的方向盘，缺了用户会卡在空白输入框前。
+        if len(chips) < 3:
+            chips = _followup_chips(chart, history, asked, body) or chips
+
+        self._sse("done", {"segs": to_segments(body), "chips": chips})
+
+    def do_GET(self) -> None:
+        u = urlparse(self.path)
+        if u.path == "/api/cities":
+            return self._json({"ok": True, "regions": REGIONS})
+
+        if u.path == "/api/chat":
+            return self._chat(parse_qs(u.query))
+
+        if u.path == "/api/usage":
+            return self._json({"ok": True, **guard_stats()})
+
+        # PNG 版星盘。微信/抖音里长按 SVG 存不了相册，保存和分享都必须走位图。
+        if u.path == "/api/chart.png":
+            q = parse_qs(u.query)
+            one = lambda k, dflt="": (q.get(k) or [dflt])[0].strip()
+            try:
+                d = make_chart(one("date"), one("time"), one("city"),
+                               one("theme", "deep_space") or "deep_space",
+                               paid=one("paid") == "1",
+                               share=one("share") == "1")
+                return self._png(to_png(d["svg"]))
+            except Exception as e:
+                traceback.print_exc()
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 400)
+
+        # PNG：微信/抖音里 SVG 长按存不了相册，必须是位图。
+        # 这个端点返回真正能保存、能转发的那张图。
+        if u.path == "/api/chart.png":
+            q = parse_qs(u.query)
+            one = lambda k, dflt="": (q.get(k) or [dflt])[0].strip()
+            try:
+                # PNG 走服务端 cairosvg 渲染，用系统字体，不嵌 woff2
+                # （cairosvg 对 @font-face data URI 支持不稳，且服务器有 DejaVu）
+                r = make_chart(one("date"), one("time"), one("city"),
+                               one("theme", "deep_space") or "deep_space",
+                               paid=one("paid") == "1",
+                               share=one("share") == "1",
+                               embed_fonts=False)
+                return self._png(to_png(r["svg"]))
+            except Exception as e:
+                traceback.print_exc()
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 400)
+
+        if u.path != "/api/chart":
+            # 静态文件一律不缓存——之前反复被浏览器缓存坑到看不见改动
+            return super().do_GET()
+
+        q = parse_qs(u.query)
+        one = lambda k, dflt="": (q.get(k) or [dflt])[0].strip()
+        try:
+            # paid=1 在生产环境由支付回调后的服务端订单状态决定，
+            # 绝不能由前端参数决定。这里是原型，先用参数模拟。
+            self._json(make_chart(one("date"), one("time"), one("city"),
+                                  one("theme", "deep_space") or "deep_space",
+                                  paid=one("paid") == "1",
+                                  share=one("share") == "1"))
+        except Exception as e:
+            traceback.print_exc()
+            self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 400)
+
+    def end_headers(self) -> None:
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+        super().end_headers()
+
+    def log_message(self, fmt, *args):
+        # args[0] 不一定是字符串——错误日志传进来的是 HTTPStatus 枚举，
+        # 直接 `in` 会抛 TypeError 并杀掉请求线程（favicon 404 就触发过）
+        if args and "/api/" in str(args[0]):
+            super().log_message(fmt, *args)
+
+
+if __name__ == "__main__":
+    # 启动即自检字体。一张掉字的星盘比不出图更糟——用户付了钱、图也生成了，
+    # 只是内容是坏的，而且不会产生任何错误日志。必须在这里就发现。
+    preflight()
+    print()
+    print(f"星盘服务 → http://localhost:{PORT}")
+    print(f"  原型    http://localhost:{PORT}/demo/index.html")
+    print(f"  接口    http://localhost:{PORT}/api/chart?date=1990-06-15&time=14:30&city=上海")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
