@@ -245,22 +245,43 @@
          letter-spacing:.2px; }
   .msgA em{ font-style:normal; color:#E8D5A3; }   /* 盘上配置的引用 */
 
-  /* 思考中：三点呼吸，不用转圈 */
-  .thinking{ display:flex; gap:5px; padding:6px 0 10px; }
-  .thinking i{ width:4px; height:4px; border-radius:50%; background:#4E5570;
-               animation:think 1.4s ease-in-out infinite; }
-  .thinking i:nth-child(2){ animation-delay:.18s; }
-  .thinking i:nth-child(3){ animation-delay:.36s; }
-  @keyframes think{ 0%,60%,100%{ opacity:.25; } 30%{ opacity:1; } }
+  /* 思考中：像夜空里的一颗星呼吸，不旋转；收到输出后整组缓慢暗下去 */
+  .thinking{ display:inline-flex; align-items:center; gap:9px; width:max-content;
+             padding:7px 0 12px; color:#707894; font-size:11px; letter-spacing:1.25px; }
+  .thinkGlyph{ position:relative; width:14px; height:14px; flex:0 0 auto;
+               animation:starBreath 1.8s ease-in-out infinite; }
+  .thinkGlyph::before{ content:''; position:absolute; inset:0; background:#D8BB73;
+               clip-path:polygon(50% 0,59% 40%,100% 50%,59% 60%,50% 100%,41% 60%,0 50%,41% 40%); }
+  .thinkGlyph i{ position:absolute; left:50%; top:50%; width:3px; height:3px;
+                 border-radius:50%; background:#E8D5A3; transform:translate(-50%,-50%);
+                 box-shadow:0 0 7px rgba(232,213,163,.75); }
+  .thinkLabel{ color:#7E869F;
+               background:linear-gradient(100deg,#69718B 18%,#8992AE 39%,#E1CB8E 50%,#8992AE 61%,#69718B 82%);
+               background-size:260% 100%; background-position:130% 0;
+               -webkit-background-clip:text; background-clip:text;
+               -webkit-text-fill-color:transparent;
+               animation:thinkTextDrift 2.8s linear infinite; }
+  .thinking.leaving{ animation:thinkingLeave .8s ease forwards; pointer-events:none; }
+  @keyframes starBreath{ 0%,100%{ transform:scale(.58); opacity:.3; filter:drop-shadow(0 0 1px rgba(216,187,115,.25)); }
+                         50%{ transform:scale(1.05); opacity:1; filter:drop-shadow(0 0 6px rgba(216,187,115,.72)); } }
+  /* 高光始终单向掠过；首尾都在文字外，循环接缝视觉一致，不做往返重置。 */
+  @keyframes thinkTextDrift{ from{ background-position:130% 0; }
+                             to{ background-position:-130% 0; } }
+  @keyframes thinkingLeave{ from{ opacity:1; } to{ opacity:0; transform:translateY(-2px); } }
 
-  /* 引导问题：产品的方向盘，也是把对话推离预测的安全阀 */
-  .askBar{ flex:0 0 auto; padding:0 20px 26px; background:#0B0E1A; }
-  .chips{ display:flex; flex-direction:column; gap:7px; margin-bottom:14px; }
-  .chip{ text-align:left; background:none; border:1px solid #232941; color:#98A0BE;
-         border-radius:11px; padding:11px 14px; font-size:12.5px; font-family:inherit;
-         cursor:pointer; line-height:1.5; transition:border-color .2s, color .2s; }
-  .chip:hover{ border-color:#C9A961; color:#E8D5A3; }
-  .chip::before{ content:'· '; color:#C9A961; }
+  /* 引导问题进入滚动内容，不再常驻占掉正文视野 */
+  .askBar{ flex:0 0 auto; padding:18px 20px 26px;
+           background:linear-gradient(to bottom,rgba(11,14,26,0),#0B0E1A 18px); }
+  .chips{ display:flex; flex-direction:column; gap:0; margin:16px 0 4px;
+          padding-top:12px; border-top:1px solid #1D2237; }
+  .chips:empty{ display:none; }
+  .chips::before{ content:'接着聊'; margin-bottom:4px; color:#555D78;
+                  font-size:10px; letter-spacing:1.6px; }
+  .chip{ text-align:left; background:none; border:0; border-bottom:1px solid #171C2E;
+         color:#8F97B3; padding:10px 2px; font-size:12.5px; font-family:inherit;
+         cursor:pointer; line-height:1.6; transition:color .2s, padding-left .2s; }
+  .chip:hover{ color:#E8D5A3; padding-left:4px; }
+  .chip::before{ content:'↗  '; color:#C9A961; }
 
   .inputRow{ display:flex; gap:9px; align-items:center; }
   #chatIn{ flex:1; background:#12162A; border:1px solid #232941; border-radius:999px;
@@ -440,10 +461,11 @@
       <div class="cbDetail" id="cbDetail"></div>
     </div>
 
-    <div class="convo" id="convo"></div>
+    <div class="convo" id="convo">
+      <div class="chips" id="chips"></div>
+    </div>
 
     <div class="askBar" id="askBar">
-      <div class="chips" id="chips"></div>
       <div class="inputRow">
         <input id="chatIn" placeholder="说一件具体的事…" autocomplete="off">
         <button id="chatSend" onclick="sendMsg()">→</button>
@@ -690,16 +712,24 @@ function pushMsg(cls, html){
   const d = document.createElement('div');
   d.className = cls;
   d.innerHTML = html;
-  $('#convo').appendChild(d);
+  $('#convo').insertBefore(d, $('#chips'));
   gsap.from(d, { opacity: 0, duration: 0.5, ease: 'power1.out' });
   $('#convo').scrollTop = $('#convo').scrollHeight;
   return d;
 }
 
 function setChips(list){
-  $('#chips').innerHTML = list.map(q =>
-    `<button class="chip" onclick="askChip(this)">${q}</button>`).join('');
-  gsap.from('#chips .chip', { opacity: 0, y: 6, duration: 0.4, stagger: 0.07 });
+  const box = $('#chips');
+  box.innerHTML = '';
+  list.forEach(q => {
+    const btn = document.createElement('button');
+    btn.className = 'chip';
+    btn.textContent = q;
+    btn.addEventListener('click', () => askChip(btn));
+    box.appendChild(btn);
+  });
+  gsap.from('#chips .chip', { opacity: 0, y: 4, duration: 0.35, stagger: 0.06 });
+  $('#convo').scrollTop = $('#convo').scrollHeight;
 }
 
 function askChip(btn){ sendMsg(btn.textContent.replace(/^·\s*/, '')); }
@@ -707,6 +737,24 @@ function askChip(btn){ sendMsg(btn.textContent.replace(/^·\s*/, '')); }
 function pickReply(q){
   for (const t of demoTurns()) if (t.match.some(k => q.includes(k))) return t;
   return DEMO_FALLBACK;
+}
+
+const THINKING_COPY = [
+  '正在和占星师彻夜长谈……', '老夫掐指一算……',
+  '星星正在重新站队……', '容我翻翻星历……',
+  '正在和宇宙对口供……', '这张盘有点意思……',
+  '让我闭眼想一会儿……', '灵感正在小火慢烤……',
+];
+let thinkingCursor = Math.floor(Math.random() * THINKING_COPY.length);
+function nextThinking(){
+  const label = THINKING_COPY[thinkingCursor % THINKING_COPY.length];
+  thinkingCursor += 1;
+  return `<span class="thinkGlyph" aria-hidden="true"><i></i></span><span class="thinkLabel">${label}</span>`;
+}
+function dismissThinking(el){
+  if (!el?.isConnected || el.classList.contains('leaving')) return;
+  el.classList.add('leaving');
+  setTimeout(() => el.remove(), 820);
 }
 
 async function sendMsg(preset){
@@ -720,7 +768,10 @@ async function sendMsg(preset){
   $('#chips').innerHTML = '';
 
   pushMsg('msgU', q);
-  const th = pushMsg('thinking', '<i></i><i></i><i></i>');
+  const th = pushMsg('thinking', nextThinking());
+  const thinkingStartedAt = performance.now();
+  th.setAttribute('role', 'status');
+  th.setAttribute('aria-live', 'polite');
 
   const done = () => {
     convoState.busy = false;
@@ -738,21 +789,25 @@ async function sendMsg(preset){
       { ...lastQuery, msg: q, history: JSON.stringify(convoState.history || []) },
       ({ t, v }) => {
         if (t === 'note') {            // 提问被改写时的说明
-          th.remove();
+          dismissThinking(th);
           pushMsg('msgA', `<span style="color:#7B8098">${v}</span>`);
         } else if (t === 'delta') {
-          if (!node) { th.remove(); node = pushMsg('msgA', ''); }
+          if (!node) {
+            node = pushMsg('msgA', '');
+            dismissThinking(th);
+          }
           acc += v;
           node.innerHTML = acc.replace(/\n/g, '<br>');
           $('#convo').scrollTop = $('#convo').scrollHeight;
         } else if (t === 'done') {
-          if (!node) { th.remove(); node = pushMsg('msgA', ''); }
+          if (!node) node = pushMsg('msgA', '');
+          dismissThinking(th);
           // 服务端给的是结构化片段（平台无关），H5 在这里转 HTML
           node.innerHTML = API.segsToHTML(v.segs);
           if (v.chips?.length) setChips(v.chips);
           finished = true;
         } else if (t === 'blocked') {
-          th.remove();
+          dismissThinking(th);
           pushMsg('msgA', v);
           finished = true;
         } else if (t === 'error') {
@@ -770,7 +825,10 @@ async function sendMsg(preset){
     return done();
   } catch (err) {
     // 降级：用示范应答，原型不至于开天窗
-    th.remove();
+    // file:// 等场景会瞬间失败，给等待态一个可被人眼捕捉到的最短时长。
+    const remaining = 900 - (performance.now() - thinkingStartedAt);
+    if (remaining > 0) await new Promise(r => setTimeout(r, remaining));
+    dismissThinking(th);
     const reply = pickReply(q);
     const node = pushMsg('msgA', '');
     await typeIn(node, reply.text);
@@ -802,7 +860,7 @@ document.addEventListener('keydown', e => {
 function openChat(){
   show('s4');
   fillChartBar();
-  if (convoState.turn === 0 && !$('#convo').children.length){
+  if (convoState.turn === 0 && !$('#convo').querySelector('.msgA,.msgU,.thinking')){
     // 开场文字：静态拼装盘数据（零延迟，不用等模型）。
     // 开场三个问题：真实调用模型生成（结合盘的具体配置），不写死。
     const opText = `这是你的盘：<em>${DATA.title}</em>。`
