@@ -20,7 +20,35 @@ import urllib.error
 import urllib.request
 
 API_BASE = "https://api.deepseek.com"
-MODEL = "deepseek-v4-pro"
+FLASH_MODEL = "deepseek-v4-flash"
+PRO_MODEL = "deepseek-v4-pro"
+
+_DEEP_ROUTE_HINTS = (
+    "深入", "详细", "系统", "综合", "完整", "根源", "底层",
+    "第一性原理", "长期模式", "结合前面", "多个角度", "对比分析",
+)
+_ROUTE_TOPICS = (
+    ("事业", "工作", "职业", "学业"),
+    ("关系", "感情", "伴侣", "恋爱"),
+    ("家庭", "父母", "原生家庭"),
+    ("情绪", "内耗", "焦虑", "安全感"),
+    ("金钱", "财务", "收入", "投资"),
+    ("行动", "选择", "决定", "自我"),
+)
+
+
+def choose_model(user: str, history: list[dict] | None = None,
+                 purpose: str = "chat") -> str:
+    """不增加一次分类调用，用问题本身决定快答或深答。"""
+    if purpose in ("opening", "followup"):
+        return FLASH_MODEL
+
+    q = re.sub(r"\s+", "", user or "")
+    topic_count = sum(any(word in q for word in group)
+                      for group in _ROUTE_TOPICS)
+    needs_depth = (len(q) >= 72 or topic_count >= 2
+                   or any(hint in q for hint in _DEEP_ROUTE_HINTS))
+    return PRO_MODEL if needs_depth else FLASH_MODEL
 
 
 def _load_key() -> str:
@@ -121,7 +149,8 @@ def _post(payload: dict, stream: bool):
         raise LLMUnavailable(str(e)) from e
 
 
-def stream_chat(system: str, history: list[dict], user: str):
+def stream_chat(system: str, history: list[dict], user: str,
+                purpose: str = "chat"):
     """
     流式生成。逐段 yield 文本。
 
@@ -130,9 +159,10 @@ def stream_chat(system: str, history: list[dict], user: str):
     """
     msgs = [{"role": "system", "content": system}] + history + \
            [{"role": "user", "content": user}]
-    resp = _post({"model": MODEL, "messages": msgs, "stream": True,
+    model = choose_model(user, history, purpose)
+    resp = _post({"model": model, "messages": msgs, "stream": True,
                   "thinking": {"type": "enabled"},
-                  "reasoning_effort": "max", "max_tokens": 4096}, stream=True)
+                  "reasoning_effort": "low", "max_tokens": 4096}, stream=True)
     for raw in resp:
         line = raw.decode("utf-8", "ignore").strip()
         if not line.startswith("data:"):
@@ -181,6 +211,26 @@ def split_reply(full: str) -> tuple[str, list[str]]:
         body, _, tail = full.partition("---")
     else:
         body, tail = full, ""
+        # 模型偶尔会漏掉分隔线，却仍在正文末尾给出三个项目符号问题。
+        # 只识别「结尾连续、至少三条、每条都以问号收尾」的块，避免把
+        # 正文里的普通建议列表误当成引导问题。
+        lines = full.rstrip().splitlines()
+        trailing: list[str] = []
+        cut = len(lines)
+        for i in range(len(lines) - 1, -1, -1):
+            line = lines[i].strip()
+            if not line:
+                if trailing:
+                    cut = i
+                continue
+            match = re.match(r"^[-–—·•*]\s+(.+[？?])$", line)
+            if not match:
+                break
+            trailing.append(match.group(1).strip())
+            cut = i
+        if len(trailing) >= 3:
+            body = "\n".join(lines[:cut]).rstrip()
+            tail = "\n".join(reversed(trailing))
     qs = [re.sub(r"^[-·•*\s]+", "", ln).strip()
           for ln in tail.splitlines() if ln.strip()]
     # 把 Markdown 标记的粗体去掉（前端有自己的强调方式），

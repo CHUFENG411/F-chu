@@ -85,7 +85,8 @@ def _followup_chips(chart, history, asked, answer) -> list[str]:
     ]
     try:
         full = "".join(stream_chat(sys, convo[-6:],
-                                   "根据以上，给我三个我接下来最想追问你的问题。"))
+                                   "根据以上，给我三个我接下来最想追问你的问题。",
+                                   purpose="followup"))
     except Exception:
         return []
     _, chips = split_reply("---\n" + full)   # 强制走 --- 之后的解析
@@ -247,7 +248,8 @@ class Handler(SimpleHTTPRequestHandler):
         opening_only = one("opening") == "1"
         try:
             for piece in stream_chat(build_system_prompt(chart, first_turn=opening_only),
-                                     history, asked):
+                                     history, asked,
+                                     purpose="opening" if opening_only else "chat"):
                 full += piece
                 # `---` 之后是引导问题，不往正文里流
                 if "---" not in full:
