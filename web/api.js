@@ -30,6 +30,29 @@ const API = (() => {
     return r.json();
   }
 
+  async function post(path, params, responseType = 'json') {
+    const body = qs(params);
+    if (isMini) {
+      return new Promise((res, rej) => {
+        tt.request({
+          url: path, method: 'POST', data: body,
+          ...(responseType === 'blob'
+            ? { responseType: 'arraybuffer' }
+            : { dataType: 'json' }),
+          header: { 'content-type': 'application/x-www-form-urlencoded' },
+          success: r => res(r.data), fail: rej,
+        });
+      });
+    }
+    const r = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body,
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return responseType === 'blob' ? r.blob() : r.json();
+  }
+
   /**
    * 流式对话。onEvent({t, v}) 逐条回调。
    * H5：fetch + ReadableStream
@@ -104,10 +127,10 @@ const API = (() => {
 
   return {
     isMini,
-    chart:  (p) => getJSON('/api/chart', p),
+    chart:  (p) => post('/api/chart', p),
     cities: () => getJSON('/api/cities'),
     usage:  () => getJSON('/api/usage'),
-    chartPngUrl: (p) => `/api/chart.png?${qs(p)}`,
+    chartPng: (p) => post('/api/chart.png', p, 'blob'),
     streamChat,
     segsToHTML,
   };

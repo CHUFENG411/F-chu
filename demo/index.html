@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>星圖 · 为你出生的那一分钟计算</title>
 <style>
   :root{ color-scheme:dark; --gold:#C9A961; --dim:#7B8098; }
@@ -89,6 +90,8 @@
   .skip{ background:none; border:none; color:#4E5570; font-size:12px; margin-top:16px;
          cursor:pointer; font-family:inherit; letter-spacing:1px; }
   .skip:hover{ color:var(--dim); }
+  .dataNote{ color:#5F6683; font-size:10.5px; line-height:1.75; margin-top:13px;
+             text-align:center; }
 
   /* ---------- 通用 ---------- */
   h1{ font-size:23px; font-weight:600; letter-spacing:1px; margin-bottom:9px; }
@@ -176,6 +179,8 @@
   .paybtn[disabled]{ filter:grayscale(.4) brightness(.8); cursor:default; }
   .paysub{ text-align:center; font-size:10.5px; color:#5A6188; margin-top:11px;
            line-height:1.8; letter-spacing:.5px; }
+  .scopeNote{ margin:26px 0 6px; padding-top:16px; border-top:1px solid #1C2138;
+              color:#5F6683; font-size:10.5px; line-height:1.8; }
 
   /* 三档节奏。a=三大(主体) b=元素/相位(补充) c=格局(彩蛋) */
   .rd.t-b{ padding-top:17px; }
@@ -242,8 +247,9 @@
 
   /* 解读者：正文 */
   .msgA{ font-size:14px; color:#C6CBDC; line-height:2.0; margin-bottom:6px;
-         letter-spacing:.2px; }
+         letter-spacing:.2px; white-space:pre-wrap; }
   .msgA em{ font-style:normal; color:#E8D5A3; }   /* 盘上配置的引用 */
+  .msgNote{ color:#7B8098; font-size:12px; }
 
   /* 思考中：像夜空里的一颗星呼吸，不旋转；收到输出后整组缓慢暗下去 */
   .thinking{ display:inline-flex; align-items:center; gap:9px; width:max-content;
@@ -328,6 +334,17 @@
   .note p{ font-size:12.5px; color:var(--dim); line-height:1.82; }
   .note.warn{ border-left-color:#C4644F; }
   .note.warn h4{ color:#E08B76; }
+
+  /* 桌面保留手机样机；真实手机上让内容占满视口，避免 375px 外框被裁切。 */
+  @media (max-width:423px){
+    body{ min-height:100vh; min-height:100dvh; padding:0; display:block; }
+    .phone{ width:100vw; height:100vh; height:100dvh; border-radius:0; box-shadow:none; }
+    .notch{ display:none; }
+    .back{ top:max(16px,env(safe-area-inset-top)); }
+    .chartBar{ padding-top:max(24px,calc(env(safe-area-inset-top) + 12px)); }
+    #s3{ padding-top:env(safe-area-inset-top); }
+    .askBar{ padding-bottom:max(18px,calc(env(safe-area-inset-bottom) + 10px)); }
+  }
 </style>
 </head>
 <body>
@@ -413,6 +430,7 @@
       <div class="wcols"><div class="unit">省份</div><div class="unit">城市</div></div>
       <div class="wheels" id="wCity"></div>
       <button class="next" onclick="go()">起 盘</button>
+      <p class="dataNote">出生信息用于计算星盘。进入对话后，出生信息和你发送的内容会交由 DeepSeek 生成回复；本站不保存聊天记录。</p>
     </div>
   </section>
 
@@ -569,6 +587,7 @@ function buildReading(){
     </div>` : '';
 
   $('#reading').innerHTML = open.map(secHtml).join('') + wall
+  + `<p class="scopeNote">天体位置按天文历法计算；文字解读采用占星学框架，用于自我观察，不作为医疗、法律、投资或人生决定依据。</p>`
   // 留存物：读完必须有出口。整个分发模型建立在用户把图发出去上，
   // 没有这个区块，星盘就困在一条死胡同里。
   // 对话入口。静态解读读完就结束了，没有下一步——而真正有价值的是
@@ -708,13 +727,20 @@ function fillChartBar(){
     + `<br><span style="color:#4E5570">${DATA.subtitle}</span>`;
 }
 
-function pushMsg(cls, html){
+function pushMsg(cls, text = ''){
   const d = document.createElement('div');
   d.className = cls;
-  d.innerHTML = html;
+  d.textContent = text;
   $('#convo').insertBefore(d, $('#chips'));
   gsap.from(d, { opacity: 0, duration: 0.5, ease: 'power1.out' });
   $('#convo').scrollTop = $('#convo').scrollHeight;
+  return d;
+}
+
+// 只给本地常量和 API.segsToHTML（内部逐字符转义）使用；用户/模型原文一律走 textContent。
+function pushTrustedMsg(cls, html = ''){
+  const d = pushMsg(cls);
+  d.innerHTML = html;
   return d;
 }
 
@@ -768,7 +794,7 @@ async function sendMsg(preset){
   $('#chips').innerHTML = '';
 
   pushMsg('msgU', q);
-  const th = pushMsg('thinking', nextThinking());
+  const th = pushTrustedMsg('thinking', nextThinking());
   const thinkingStartedAt = performance.now();
   th.setAttribute('role', 'status');
   th.setAttribute('aria-live', 'polite');
@@ -781,7 +807,7 @@ async function sendMsg(preset){
 
   // 真实调用走 API.streamChat——H5 用 fetch 流，小程序用 tt.request+enableChunked，
   // 差异全部关在 web/api.js 里，这里的逻辑两端通用。
-  // 模型跑不通时降级到示范应答，保证欠费/断网时原型不开天窗。
+  // 模型跑不通时明确告诉用户，不用示范文案冒充这一次的真实解读。
   try {
     let node = null, acc = '', finished = false, errMsg = null;
 
@@ -790,20 +816,21 @@ async function sendMsg(preset){
       ({ t, v }) => {
         if (t === 'note') {            // 提问被改写时的说明
           dismissThinking(th);
-          pushMsg('msgA', `<span style="color:#7B8098">${v}</span>`);
+          pushMsg('msgA msgNote', v);
         } else if (t === 'delta') {
           if (!node) {
             node = pushMsg('msgA', '');
             dismissThinking(th);
           }
           acc += v;
-          node.innerHTML = acc.replace(/\n/g, '<br>');
+          node.textContent = acc;
           $('#convo').scrollTop = $('#convo').scrollHeight;
         } else if (t === 'done') {
           if (!node) node = pushMsg('msgA', '');
           dismissThinking(th);
           // 服务端给的是结构化片段（平台无关），H5 在这里转 HTML
           node.innerHTML = API.segsToHTML(v.segs);
+          acc = v.text || acc;
           if (v.chips?.length) setChips(v.chips);
           finished = true;
         } else if (t === 'blocked') {
@@ -824,15 +851,12 @@ async function sendMsg(preset){
     $('#convo').scrollTop = $('#convo').scrollHeight;
     return done();
   } catch (err) {
-    // 降级：用示范应答，原型不至于开天窗
     // file:// 等场景会瞬间失败，给等待态一个可被人眼捕捉到的最短时长。
     const remaining = 900 - (performance.now() - thinkingStartedAt);
     if (remaining > 0) await new Promise(r => setTimeout(r, remaining));
     dismissThinking(th);
-    const reply = pickReply(q);
-    const node = pushMsg('msgA', '');
-    await typeIn(node, reply.text);
-    setChips(reply.chips);
+    pushMsg('msgA', '刚才没有接通，内容没有生成。你的问题已经放回输入框，可以直接重试。');
+    inp.value = q;
     return done();
   }
 }
@@ -904,12 +928,12 @@ let sharePngCache = null;   // 带二维码，给别人看的
 let savePngCache = null;    // 无二维码，自己收藏的
 
 /** 分享/保存一律用 PNG：微信和抖音里 SVG 长按存不了相册，必须是位图。 */
-function chartPngUrl(withQR){
-  return API.chartPngUrl({
+function chartPngParams(withQR){
+  return {
     ...lastQuery,
     paid: DATA.paid ? '1' : '0',
     ...(withQR ? { share: '1' } : {}),
-  });
+  };
 }
 
 async function openShare(){
@@ -922,10 +946,7 @@ async function openShare(){
 
   if (!sharePngCache){
     try {
-      const blob = await fetch(chartPngUrl(true)).then(r => {
-        if (!r.ok) throw new Error('生成失败');
-        return r.blob();
-      });
+      const blob = await API.chartPng(chartPngParams(true));
       sharePngCache = URL.createObjectURL(blob);
     } catch {
       $('#shareStage').innerHTML = '<div class="shLoad">生成失败，请重试</div>';
@@ -954,10 +975,7 @@ async function saveChart(){
 
   if (!savePngCache){
     try {
-      const blob = await fetch(chartPngUrl(false)).then(r => {
-        if (!r.ok) throw new Error('生成失败');
-        return r.blob();
-      });
+      const blob = await API.chartPng(chartPngParams(false));
       savePngCache = URL.createObjectURL(blob);
     } catch {
       $('#shareStage').innerHTML = '<div class="shLoad">生成失败，请重试</div>';
