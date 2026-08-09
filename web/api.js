@@ -37,13 +37,15 @@ const API = (() => {
    *        （小程序原生不支持 EventSource，只能用分块传输模拟）
    */
   async function streamChat(params, onEvent) {
-    const url = `/api/chat?${qs(params)}`;
+    const url = '/api/chat';
+    const body = qs(params);
 
     if (isMini) {
       return new Promise((resolve, reject) => {
         let buf = '';
         const task = tt.request({
-          url, enableChunked: true,
+          url, method: 'POST', data: body, enableChunked: true,
+          header: { 'content-type': 'application/x-www-form-urlencoded' },
           success: () => resolve(), fail: reject,
         });
         task.onChunkReceived((res) => {
@@ -53,7 +55,11 @@ const API = (() => {
       });
     }
 
-    const resp = await fetch(url);
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body,
+    });
     if (!resp.ok || !resp.body) throw new Error('stream unavailable');
     const rd = resp.body.getReader();
     const dec = new TextDecoder();

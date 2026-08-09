@@ -35,6 +35,7 @@ from engine.themes import THEMES
 
 ROOT = pathlib.Path(__file__).parent
 PORT = 4173
+MAX_CHAT_BODY = 128 * 1024
 
 # 上线前换成真实的小程序落地链接（抖音生成的短链或 scheme）。
 # 二维码印在每一张可保存的图上——图被转发到哪，获客入口就跟到哪。
@@ -213,12 +214,13 @@ class Handler(SimpleHTTPRequestHandler):
     def _chat(self, q: dict) -> None:
         one = lambda k, d="": (q.get(k) or [d])[0].strip()
         msg = one("msg")
+        opening_only = one("opening") == "1"
 
         # 限流。公网暴露时每次调用都在花钱，没闸门余额会被刷光。
         # 取真实客户端 IP：隧道/反代会把它放在 X-Forwarded-For。
         fwd = self.headers.get("X-Forwarded-For", "")
         ip = fwd.split(",")[0].strip() or self.client_address[0]
-        allowed, why = guard_check(ip)
+        allowed, why = guard_check(ip, count_for_ip=not opening_only)
         if not allowed:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -245,7 +247,6 @@ class Handler(SimpleHTTPRequestHandler):
         full = ""
         # 开场问题和用户的第一次正式提问都没有 history，
         # 不能再用「历史是否为空」判断。由前端显式标记开场调用。
-        opening_only = one("opening") == "1"
         try:
             for piece in stream_chat(build_system_prompt(chart, first_turn=opening_only),
                                      history, asked,
@@ -280,6 +281,24 @@ class Handler(SimpleHTTPRequestHandler):
                     break
 
         self._sse("done", {"segs": to_segments(body), "chips": chips})
+
+    def do_POST(self) -> None:
+        """对话历史放请求体，避免三轮后 GET URL 过长被 Nginx 以 414 拦下。"""
+        if urlparse(self.path).path != "/api/chat":
+            return self._json({"ok": False, "error": "not found"}, 404)
+
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0 or size > MAX_CHAT_BODY:
+            return self._json({"ok": False, "error": "invalid chat body"}, 413)
+
+        try:
+            body = self.rfile.read(size).decode("utf-8")
+        except UnicodeDecodeError:
+            return self._json({"ok": False, "error": "invalid encoding"}, 400)
+        return self._chat(parse_qs(body))
 
     def do_GET(self) -> None:
         u = urlparse(self.path)

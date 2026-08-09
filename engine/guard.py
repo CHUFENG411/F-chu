@@ -15,10 +15,9 @@ import time
 from collections import defaultdict, deque
 
 # ---- 阈值 ----
-# 测试阶段：单用户不限次（0 = 不限），靠全站每天封顶控制花费。
-# 正式上线前把 PER_IP 收回来，防单人刷爆。
+# 每个用户每天最多正式提问 100 次；开场问题不占这 100 次，仍计入全站花销。
 PER_IP_PER_MIN = 0          # 单 IP 每分钟对话次数（0 = 不限）
-PER_IP_PER_DAY = 0          # 单 IP 每天对话次数（0 = 不限）
+PER_IP_PER_DAY = 100        # 单 IP 每天正式提问次数
 GLOBAL_PER_DAY = 1000       # 全站每天对话次数（保护余额，唯一硬闸门）
 
 _lock = threading.Lock()
@@ -36,7 +35,7 @@ def _roll_day() -> None:
         _global_day[0] = 0
 
 
-def check(ip: str) -> tuple[bool, str]:
+def check(ip: str, *, count_for_ip: bool = True) -> tuple[bool, str]:
     """返回 (是否放行, 拒绝原因)。原因是给用户看的，要说人话。"""
     now = time.time()
     with _lock:
@@ -45,9 +44,8 @@ def check(ip: str) -> tuple[bool, str]:
         if _global_day[0] >= GLOBAL_PER_DAY:
             return False, "今天的体验名额用完了，明天再来。"
 
-        # per-IP 限额：值为 0 表示不限（测试阶段）
-        if PER_IP_PER_DAY and _day[ip] >= PER_IP_PER_DAY:
-            return False, "你今天聊得够多了，明天继续。"
+        if count_for_ip and PER_IP_PER_DAY and _day[ip] >= PER_IP_PER_DAY:
+            return False, f"今天的 {PER_IP_PER_DAY} 次已经聊完了，明天继续。"
 
         q = _hits[ip]
         while q and now - q[0] > 60:
@@ -56,7 +54,8 @@ def check(ip: str) -> tuple[bool, str]:
             return False, "慢一点，喘口气再问。"
 
         q.append(now)
-        _day[ip] += 1
+        if count_for_ip:
+            _day[ip] += 1
         _global_day[0] += 1
         return True, ""
 
@@ -65,4 +64,5 @@ def stats() -> dict:
     with _lock:
         _roll_day()
         return {"date": _day_stamp[0], "global_today": _global_day[0],
-                "cap": GLOBAL_PER_DAY, "unique_ips": len(_day)}
+                "cap": GLOBAL_PER_DAY, "per_ip_cap": PER_IP_PER_DAY,
+                "unique_ips": len(_day)}
